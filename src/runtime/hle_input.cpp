@@ -13,6 +13,8 @@
 //             Keyboard: arrows = d-pad, X = A, Z = B, S = X, A = Y, Q/W = L/R, 1/2 = ZL/ZR,
 //             I/J/K/L = right stick.
 //   Both: Start/Enter = +, Back/Backspace = -, Guide/H = HOME.
+//   Switch: classic is the default; Pro Controller / Joy-Con map button for button
+//           (same layout), left stick click = HOME (the console's HOME stays the system's).
 #include "hle.h"
 #include "hostinput.h"
 #include "config.h"
@@ -190,7 +192,8 @@ void hle_KPADRead(Ctx* c) {
     c->r[3] = 1;
 }
 
-void hle_SCGetAspectRatio(Ctx* c) { c->r[3] = g_cfg.widescreen ? 1 : 0; }
+// wide view: the game draws its normal 4:3 layout and the renderer widens it, so report 4:3
+void hle_SCGetAspectRatio(Ctx* c) { c->r[3] = g_cfg.widescreen && !g_cfg.wide_view ? 1 : 0; }
 
 // 2009 KPAD: KPADReadEx(chan, samples, len, s32* err) -> same as KPADRead, plus error code.
 void hle_KPADReadEx(Ctx* c) {

@@ -66,6 +66,8 @@ void tex_decode(const uint8_t* src, int fmt, int w, int h, uint32_t tlut_addr, i
     int pw = (w + bw - 1) / bw * bw, ph = (h + bh - 1) / bh * bh;
     std::vector<uint32_t> full((size_t)pw * ph);
     const uint8_t* s = src;
+    uint32_t pal[256];   // C4/C8: palette converted once instead of per texel
+    if (fmt == 8 || fmt == 9) for (int i = 0; i < (fmt == 8 ? 16 : 256); i++) pal[i] = tlut_color(tlut_addr, tlut_fmt, i);
     for (int by = 0; by < ph; by += bh) {
         for (int bx = 0; bx < pw; bx += bw) {
             uint32_t* d = &full[(size_t)by * pw + bx];
@@ -101,12 +103,12 @@ void tex_decode(const uint8_t* src, int fmt, int w, int h, uint32_t tlut_addr, i
                 case 8:   // C4
                     for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x += 2) {
                         uint8_t v = *s++;
-                        d[y * pw + x] = tlut_color(tlut_addr, tlut_fmt, v >> 4);
-                        d[y * pw + x + 1] = tlut_color(tlut_addr, tlut_fmt, v & 15);
+                        d[y * pw + x] = pal[v >> 4];
+                        d[y * pw + x + 1] = pal[v & 15];
                     }
                     break;
                 case 9:   // C8
-                    for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) d[y * pw + x] = tlut_color(tlut_addr, tlut_fmt, *s++);
+                    for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) d[y * pw + x] = pal[*s++];
                     break;
                 case 10:  // C14X2
                     for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++, s += 2) d[y * pw + x] = tlut_color(tlut_addr, tlut_fmt, ((s[0] << 8) | s[1]) & 0x3FFF);

@@ -1,3 +1,4 @@
+#include "host_thread.h"
 // GX command processor: parses the FIFO stream written by the game/SDK to
 // 0xCC008000, tracks CP/XF/BP state, and raises PE (draw done / token)
 // interrupts. Rendering hooks in at gx_draw().
@@ -12,6 +13,7 @@ void gx_cp_written();
 #include <thread>
 #include <chrono>
 #include <algorithm>
+#include <cstring>
 void gx_flush_idle();
 
 GXState g_gx;
@@ -168,9 +170,13 @@ static void parse_pending() {
 static const size_t kRing = 32u << 20;                      // 32 MiB of commands in flight at most
 static const size_t kMaxAhead = 12u << 20;                   // the CPU waits when the GPU is this far behind
 static uint8_t* g_ring = nullptr;
-static std::atomic<uint64_t> g_wpos{0}, g_rpos{0};
-static uint64_t g_wlocal = 0;
-static std::atomic<bool> g_gx_sleeping{false};
+// The guest thread (writer) and the GX thread (reader) run on different cores: keep the positions
+// and the sleep flag on separate cache lines, so a write doesn't bounce the line the reader uses.
+alignas(64) static std::atomic<uint64_t> g_wpos{0};
+alignas(64) static std::atomic<uint64_t> g_rpos{0};
+alignas(64) static std::atomic<bool> g_gx_sleeping{false};
+alignas(64) static uint64_t g_wlocal = 0;
+static uint64_t g_rseen = 0;   // last read position the writer looked at (only ever behind the real one)
 static std::mutex g_gx_mx;
 static std::condition_variable g_gx_cv;
 static int g_threaded = -1;
@@ -207,7 +213,7 @@ void fifo_write(uint32_t v, int size) {
     g_gx.stats.fifo_bytes += size;
     if (g_threaded < 0) {
         g_threaded = getenv("GX_SYNC") ? 0 : 1;
-        if (g_threaded) { g_ring = new uint8_t[kRing]; std::thread(gx_thread).detach(); }
+        if (g_threaded) { g_ring = new uint8_t[kRing]; host_thread_spawn(gx_thread, 1u << 20, HOST_CORE_GX); }
     }
     if (!g_threaded) {
         if (size == 4) { g_fifo.push_back(v >> 24); g_fifo.push_back(v >> 16); g_fifo.push_back(v >> 8); g_fifo.push_back(v); }
@@ -216,17 +222,23 @@ void fifo_write(uint32_t v, int size) {
         parse_pending();
         return;
     }
-    if (g_wlocal - g_rpos.load(std::memory_order_acquire) > kMaxAhead) {
-        while (g_wlocal - g_rpos.load(std::memory_order_acquire) > kMaxAhead / 2) {
-            if (g_gx_sleeping.load()) g_gx_cv.notify_one();
-            std::this_thread::yield();
+    // the GX thread's position is only read when the cached one says it may be too far behind
+    if (g_wlocal - g_rseen > kMaxAhead) {
+        g_rseen = g_rpos.load(std::memory_order_acquire);
+        if (g_wlocal - g_rseen > kMaxAhead) {
+            while (g_wlocal - (g_rseen = g_rpos.load(std::memory_order_acquire)) > kMaxAhead / 2) {
+                if (g_gx_sleeping.load()) g_gx_cv.notify_one();
+                std::this_thread::yield();
+            }
         }
     }
     uint8_t b[4]; int k = 0;
     if (size == 4) { b[0] = v >> 24; b[1] = v >> 16; b[2] = v >> 8; b[3] = v; k = 4; }
     else if (size == 2) { b[0] = v >> 8; b[1] = v; k = 2; }
     else { b[0] = v; k = 1; }
-    for (int i = 0; i < k; i++) g_ring[(g_wlocal + i) % kRing] = b[i];
+    size_t off = (size_t)(g_wlocal % kRing);   // kRing is a power of two
+    if (off + k <= kRing) memcpy(g_ring + off, b, k);
+    else for (int i = 0; i < k; i++) g_ring[(g_wlocal + i) % kRing] = b[i];
     g_wlocal += k;
     g_wpos.store(g_wlocal, std::memory_order_release);
     if (g_gx_sleeping.load(std::memory_order_relaxed)) { std::lock_guard<std::mutex> lk(g_gx_mx); g_gx_cv.notify_one(); }

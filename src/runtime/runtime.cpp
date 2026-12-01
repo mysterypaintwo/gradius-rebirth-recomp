@@ -15,9 +15,12 @@
 #include <string>
 #include <csignal>
 #include <algorithm>
+#include <exception>
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
+#elif defined(__SWITCH__)
+#include "switch_sys.h"
 #else
 #include <sys/mman.h>
 #include <unistd.h>
@@ -30,6 +33,11 @@ FILE* g_log = stderr;
 static std::chrono::steady_clock::time_point T0;
 
 // ---------------------------------------------------------------- memory
+#ifdef __SWITCH__
+static void reserve_guest() {
+    if (!switch_reserve_guest()) { switch_error("Could not map the emulated Wii memory (see gradius.log)."); switch_quit(1); }
+}
+#else
 static void map_rw(uint32_t addr, uint32_t size) {
 #ifdef _WIN32
     if (!VirtualAlloc(MEM + addr, size, MEM_COMMIT, PAGE_READWRITE)) { fprintf(stderr, "commit failed %08X\n", addr); exit(1); }
@@ -52,6 +60,7 @@ static void reserve_guest() {
     map_rw(0x90000000u, 0x04000000u);   // MEM2 64 MiB
     map_rw(0xE0000000u, 0x00010000u);   // locked L1 cache
 }
+#endif
 
 static std::vector<uint8_t> readfile(const char* p) {
     FILE* f = fopen(p, "rb");
@@ -62,8 +71,28 @@ static std::vector<uint8_t> readfile(const char* p) {
 }
 static uint32_t be32(const uint8_t* p) { return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
 
+std::string sha1_hex(const uint8_t* d, size_t n);   // game_setup.cpp
 static uint32_t load_dol(const char* path) {
     auto d = readfile(path);
+#ifdef GAME_DOL_SHA1
+    {   // gen/ has this build's addresses baked in: any other DOL (other region/revision) crashes early
+        std::string got = sha1_hex(d.data(), d.size());
+        fprintf(LOG, "[dol] %zu bytes sha1 %s\n", d.size(), got.c_str());
+        if (got != GAME_DOL_SHA1 && !getenv("ANY_DOL")) {
+            std::string msg = std::string("This copy of the game is a different version than the one this port was made from.\n\n"
+                "Needed: " GAME_VERSION_TEXT "\n  main.dol sha1 " GAME_DOL_SHA1 "\nFound:  main.dol sha1 ") + got +
+                "\n\nUse the matching WAD (delete the game folder so it is unpacked again).";
+            fprintf(stderr, "%s\n", msg.c_str());
+#if defined(__SWITCH__)
+            switch_error(msg.c_str());
+            switch_quit(1);
+#elif defined(_WIN32)
+            MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
+#endif
+            exit(1);
+        }
+    }
+#endif
     for (int i = 0; i < 18; i++) {
         uint32_t off = be32(&d[i * 4]), addr = be32(&d[0x48 + i * 4]), sz = be32(&d[0x90 + i * 4]);
         if (sz) memcpy(MEM + addr, &d[off], sz);
@@ -136,6 +165,24 @@ uint32_t mmio_read(uint32_t a, int size) {
     if (a >= 0xCD006800u && a < 0xCD006840u && ((a - 0xCD006800u) % 0x14) == 0x10) v = 0;
     return v;
 }
+// slow paths of R8..W64 (ppc.h): addresses >= 0xC0000000
+uint32_t mem_read_slow(uint32_t a, int size) {
+    if (is_mmio(a)) return mmio_read(a, size);
+    const uint8_t* p = MEM + xl(a);
+    if (size == 1) return *p;
+    if (size == 2) { uint16_t v; memcpy(&v, p, 2); return __builtin_bswap16(v); }
+    uint32_t v; memcpy(&v, p, 4); return __builtin_bswap32(v);
+}
+uint64_t mem_read64_slow(uint32_t a) { uint64_t v; memcpy(&v, MEM + xl(a), 8); return __builtin_bswap64(v); }
+void mem_write_slow(uint32_t a, uint32_t v, int size) {
+    if ((a & 0xFFFFFFF0u) == 0xCC008000u) { fifo_write(v, size); return; }   // GX FIFO: one call, not two
+    if (is_mmio(a)) { mmio_write(a, v, size); return; }
+    uint8_t* p = MEM + xl(a);
+    if (size == 1) *p = (uint8_t)v;
+    else if (size == 2) { uint16_t x = __builtin_bswap16((uint16_t)v); memcpy(p, &x, 2); }
+    else { uint32_t x = __builtin_bswap32(v); memcpy(p, &x, 4); }
+}
+void mem_write64_slow(uint32_t a, uint64_t v) { v = __builtin_bswap64(v); memcpy(MEM + xl(a), &v, 8); }
 void mmio_write(uint32_t a, uint32_t v, int size) {
     if ((a & 0xFFFFFFF0u) == 0xCC008000u) { fifo_write(v, size); return; }
     std::lock_guard<std::recursive_mutex> g(g_mmio_mx);
@@ -279,7 +326,8 @@ void stub_log(uint32_t a) {
 }
 static std::unordered_map<uint32_t, uint32_t> trace_counts;
 static unsigned long trace_seq = 0;
-static uint32_t ring[64]; static unsigned ring_i = 0;
+uint32_t g_call_ring[64]; unsigned g_call_ring_i = 0;   // TRACE_CALL (ppc.h) writes these inline
+static uint32_t (&ring)[64] = g_call_ring; static unsigned& ring_i = g_call_ring_i;
 static void dump_ring() {
     fprintf(LOG, "--- last traced calls (oldest first) ---\n");
     for (unsigned k = 0; k < 64; k++) {
@@ -301,11 +349,18 @@ void trace_call(uint32_t a) {
     }
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
 static void prof_dump();
 #endif
 static void on_signal(int sig) {
-#ifndef _WIN32
+#ifdef __SWITCH__
+    // _Exit would return to hbloader while the other host threads still run in our (unloaded) code
+    fprintf(LOG, "\n*** signal %d\n", sig);
+    extern void thread_status(); thread_status();
+    dump_ring();
+    switch_quit(3);
+#endif
+#if !defined(_WIN32) && !defined(__SWITCH__)
     if (getenv("PROFILE")) prof_dump();
 #endif
     fprintf(LOG, "\n*** signal %d\n", sig);
@@ -316,7 +371,7 @@ static void on_signal(int sig) {
     fflush(LOG);
     _Exit(3);
 }
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
 #include <execinfo.h>
 #include <sys/time.h>
 #include <ucontext.h>
@@ -376,6 +431,9 @@ static std::string exe_path(const char* argv0) {
     char buf[4096];
     DWORD n = GetModuleFileNameA(nullptr, buf, sizeof buf);
     if (n > 0 && n < sizeof buf) return std::string(buf, n);
+#elif defined(__SWITCH__)
+    if (argv0 && *argv0) return argv0;          // sdmc:/switch/gradius/gradius.nro from hbmenu
+    return "sdmc:/switch/gradius/gradius.nro";
 #else
     char buf[4096];
     ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
@@ -391,11 +449,19 @@ static std::string exe_path(const char* argv0) {
 #ifndef GAME_SETUP_WHAT
 #define GAME_SETUP_WHAT "Gradius ReBirth WAD"
 #endif
-int main(int argc, char** argv) {
+static int app_main(int argc, char** argv) {
     // game data: argument, or a "game" folder next to / above the executable holding
     // main.dol, tmd.bin, ticket.bin and content/<index>.app (see tools/prepare_wad.py)
     std::string exe = exe_path(argv[0]);
     std::string exedir = exe.substr(0, exe.find_last_of("/\\") + 1);
+#ifdef __SWITCH__
+    {   // stderr (and the log) to gradius.log next to the .nro
+        std::string lp = exedir + GAME_EXE ".log";
+        if (freopen(lp.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
+        g_log = stderr;
+        if (argc < 2) switch_status("Loading...");
+    }
+#endif
     std::string rootstr;
     if (argc > 1) rootstr = argv[1];
     else {
@@ -412,16 +478,26 @@ int main(int argc, char** argv) {
         if (!found) {
             // first start: make the game folder from the player's own WAD / disc image next to the exe
             std::string err, used;
+#ifdef __SWITCH__
+            switch_status("First start: unpacking your WAD.\nThis only happens once and takes about a minute.");
+#endif
             int r = game_setup_auto(exedir, exedir + "game", GAME_SETUP_DISC != 0, err, used);
             if (r > 0) { rootstr = exedir + "game"; fprintf(stderr, "[setup] done\n"); }
             else {
                 std::string msg = r < 0 ? "Could not set up the game from " + used + ":\n" + err
+#ifdef __SWITCH__
+                    : std::string("Game files not found.\n\nCopy your own " GAME_SETUP_WHAT " to\n" + exedir +
+                                  "\n(the folder with " GAME_EXE ".nro) and start ReBirthNX again.\nIt is unpacked once, on the first start.");
+#else
                     : std::string("Game files not found.\n\nPut your own " GAME_SETUP_WHAT " in the same folder as " GAME_EXE
                                   ".exe and start it again: the game folder is made from it on the first start.\n\n"
                                   "(Or start it as: " GAME_EXE ".exe <path to game folder>)");
+#endif
                 fprintf(stderr, "%s\n", msg.c_str());
 #ifdef _WIN32
                 MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
+#elif defined(__SWITCH__)
+                switch_error(msg.c_str());
 #endif
                 return 1;
             }
@@ -440,24 +516,44 @@ int main(int argc, char** argv) {
             SetConsoleMode(in, (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
     }
 #endif
+#ifdef __SWITCH__
+    std::set_terminate([] {   // log uncaught C++ exceptions (no debugger on the console)
+        if (auto e = std::current_exception()) {
+            try { std::rethrow_exception(e); }
+            catch (const std::exception& x) { fprintf(LOG, "\n*** uncaught exception: %s\n", x.what()); }
+            catch (...) { fprintf(LOG, "\n*** uncaught exception\n"); }
+        }
+        dump_ring();
+        switch_quit(3);
+    });
+#endif
     T0 = std::chrono::steady_clock::now();
     config_load(exe.c_str());
+#ifdef __SWITCH__
+    switch_boot_menu();
+#endif
     reserve_guest();
-    if (!title_init(root)) { fprintf(stderr, "no tmd.bin in %s\n", root); return 1; }
+    if (!title_init(root)) {
+        fprintf(stderr, "no tmd.bin in %s\n", root);
+#ifdef __SWITCH__
+        switch_error((std::string("No tmd.bin in ") + root).c_str());
+#endif
+        return 1;
+    }
     uint32_t entry = load_dol((std::string(root) + "/main.dol").c_str());
     low_mem();
     extern void nand_init(const char*); nand_init(root);
     signal(SIGABRT, on_signal);
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
     signal(SIGALRM, on_signal);
     alarm(getenv("TIMEOUT") ? atoi(getenv("TIMEOUT")) : 15);
 #endif
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
     struct sigaction sa = {}; sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr);
 #endif
     atexit(dump_mmio);
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
     prof_start();
 #endif
     static Ctx ctx;
@@ -471,5 +567,19 @@ int main(int argc, char** argv) {
     fprintf(LOG, "entry %08X\n", entry);
     dispatch(&ctx, entry);
     fprintf(LOG, "__start returned\n");
+#ifdef __SWITCH__
+    switch_quit(0);
+#endif
     return 0;
+}
+
+int main(int argc, char** argv) {
+#ifdef __SWITCH__
+    // exit() (OSPanic, dispatch miss, file errors) would return to hbloader while emulation
+    // threads still run in the unloaded .nro -> Instruction Abort; end the process instead
+    std::atexit([] { switch_quit(-1); });
+    return switch_run_main(app_main, argc, argv);   // 4 MiB stack: recompiled calls nest on the host stack
+#else
+    return app_main(argc, argv);
+#endif
 }

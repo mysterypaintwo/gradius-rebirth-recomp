@@ -13,6 +13,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <thread>
+#include "host_thread.h"
 #include <chrono>
 #include <unordered_map>
 #include <deque>
@@ -117,8 +118,7 @@ void hle_OSLoadContext(Ctx* c) {
     uint32_t entry = R32(g + CTX_SRR0);
     g_owner[g] = h;
     fprintf(g_log, "[thread] start context %08X entry %08X sp %08X\n", g, entry, h->ctx.r[1]);
-    h->th = std::thread(thread_main, h, entry);
-    h->th.detach();
+    host_thread_spawn([h, entry] { thread_main(h, entry); }, 2u << 20, HOST_CORE_GUEST);
     g_threads.push_back(std::move(ht));
     switch_to(h);
 }

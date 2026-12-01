@@ -3,12 +3,13 @@
 //   - TEV stages become generated GLSL fragment shaders (gx_shader.cpp)
 //   - the EFB is a 640x528 FBO; EFB->texture copies are kept as GL textures keyed by
 //     their destination address; EFB->XFB copies are the finished frames.
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 #include <GL/glext.h>
 #else
 #include "glad.h"
+#include <cstddef>
 #endif
 #include "hle.h"
 #include "gx_state.h"
@@ -32,7 +33,11 @@ static GLuint g_xfb_tex;            // last presented frame
 static int g_xfb_w = 640, g_xfb_h = 480;
 static uint64_t g_frame = 0;
 uint64_t gx_frame_count() { return g_frame; }
-static uint64_t g_tex_epoch = 1;   // bumps each frame and on TLUT loads: texture cache re-validates
+static uint64_t g_tex_epoch = 1;   // bumps each frame: texture cache re-validates the texture data
+// Palette (TLUT) contents are part of a paletted texture's cache key. The game draws the same C8/C4
+// image with a different palette per sprite, reloading one TLUT slot between draws; with only the
+// TLUT address in the key every draw re-decoded and re-uploaded the texture (~300 MB/s, 15-20 ms
+// per frame on the Switch). Now each image+palette pair is decoded once.
 char g_perf_text[128] = "";
 #include <chrono>
 static uint64_t g_ns_draw = 0, g_ns_copy = 0;
@@ -76,10 +81,13 @@ static const char* kVS =
 struct Prog { GLuint p; GLint u_reg, u_konst, u_aref, u_tex; };
 static std::unordered_map<uint64_t, Prog> g_progs;
 
+static uint64_t g_ns_shader = 0, g_n_shader = 0;   // new TEV programs (compile + link) per perf period
+static uint64_t g_ns_tex = 0, g_n_tex = 0, g_tex_bytes = 0, g_ns_submit = 0;   // texture decode+upload, draw submits
 static Prog& get_prog() {
     uint64_t key = tev_shader_key(g_gx.bp);
     auto it = g_progs.find(key);
     if (it != g_progs.end()) return it->second;
+    ScopeNs sn(g_ns_shader); g_n_shader++;
     Prog pr;
     pr.p = glCreateProgram();
     glAttachShader(pr.p, g_vs);
@@ -159,7 +167,7 @@ static bool ensure_gl() {
     if (g_tried) return false;
     g_tried = true;
     if (getenv("NO_GL") || !gl_platform_init(EFB_W, EFB_H)) return false;
-    RS = g_cfg.resolution_scale; PW = EFB_W * RS; PH = EFB_H * RS;
+    RS = config_render_scale(); PW = EFB_W * RS; PH = EFB_H * RS;
     g_cfg_msaa_seen = g_cfg.msaa;
     create_efb();
     glViewport(0, 0, PW, PH);
@@ -253,6 +261,11 @@ static int g_vtx_vat = -1;
 void gx_cp_written() { g_vtx_dirty = true; }
 
 static void setup_vertex_pipeline(int vat) {
+    {   // wide view changed in the menu: the cached projection must be rebuilt
+        static int seen = -1;
+        const int wv = g_cfg.widescreen ? g_cfg.wide_view : 0;
+        if (wv != seen) { seen = wv; g_vtx_dirty = true; }
+    }
     if (!g_vtx_dirty && vat == g_vtx_vat) return;
     g_vtx_dirty = false; g_vtx_vat = vat;
     DrawSetup& d = g_ds;
@@ -285,6 +298,14 @@ static void setup_vertex_pipeline(int vat) {
     d.vx0 = (xo - 342.f) / (EFB_W / 2.f) - 1.f; d.vx1 = wd / (EFB_W / 2.f);
     d.vy0 = 1.f - (yo - 342.f) / (EFB_H / 2.f); d.vy1 = -(ht / (EFB_H / 2.f));
     d.vz0 = 2.f * fz / S - 1.f; d.vz1 = 2.f * zr / S;
+    // Wide view (16:9 hack): squeeze full-screen draws to 3/4 width around the screen centre, so the
+    // 4:3 picture holds a 16:9 field of view once the presenter stretches it back to 16:9. Only
+    // viewports covering the whole EFB width: smaller ones render into textures (effects, copies)
+    // that the game later draws full-screen itself, and would otherwise be squeezed twice.
+    if (g_cfg.widescreen && g_cfg.wide_view && (g_cfg.wide_view == 2 || !d.ortho) &&
+        wd >= EFB_W / 2.f - 8.f && std::fabs((xo - 342.f) - EFB_W / 2.f) < 8.f) {
+        d.vx0 *= 0.75f; d.vx1 *= 0.75f;
+    }
     d.ncol = g_gx.xf_reg[0x09] & 3;
     d.ntg = g_gx.xf_reg[0x3F] & 15;
     d.dual = g_gx.xf_reg[0x12] & 1;
@@ -475,7 +496,7 @@ static void transform(const RawVtx& r, Vtx& o) {
 }
 
 // ---------------------------------------------------------------- textures
-struct TexEntry { GLuint tex = 0; uint64_t hash = 0; uint64_t checked = ~0ull; int w = 0, h = 0, levels = 1; bool gen = false; };
+struct TexEntry { GLuint tex = 0; uint64_t hash = 0; uint64_t checked = ~0ull; int w = 0, h = 0, levels = 1; bool gen = false; uint64_t used = 0; };
 static std::unordered_map<uint64_t, TexEntry> g_texcache;
 // EFB copy kept on the GPU. Games often sample a copy through a larger power-of-two texture
 // (Contra ReBirth: 320x240 copy read as 512x256); `pad` holds the copy in the top-left of a
@@ -498,9 +519,9 @@ static uint64_t hash_mem(uint32_t addr, uint32_t n) {
 // the user's filtering settings.
 static GLuint get_sampler(uint32_t mode0, uint32_t mode1, int levels) {
     static std::unordered_map<uint64_t, GLuint> cache;
-    static int cfg_aniso = -1; static bool cfg_smooth = false;
-    if (cfg_aniso != g_cfg.anisotropy || cfg_smooth != g_cfg.smooth_textures) {   // settings changed in the menu
-        cache.clear(); cfg_aniso = g_cfg.anisotropy; cfg_smooth = g_cfg.smooth_textures;
+    static int cfg_aniso = -1, cfg_texf = -1; static bool cfg_smooth = false;
+    if (cfg_aniso != g_cfg.anisotropy || cfg_smooth != g_cfg.smooth_textures || cfg_texf != g_cfg.tex_filter) {   // settings changed in the menu
+        cache.clear(); cfg_aniso = g_cfg.anisotropy; cfg_smooth = g_cfg.smooth_textures; cfg_texf = g_cfg.tex_filter;
     }
     uint64_t key = (uint64_t)(mode0 & 0x1FFFFF) | (uint64_t)(mode1 & 0xFFFF) << 21 | (uint64_t)levels << 40;
     auto it = cache.find(key);
@@ -510,9 +531,12 @@ static GLuint get_sampler(uint32_t mode0, uint32_t mode1, int levels) {
     static const GLenum wrap[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
     glSamplerParameteri(smp, GL_TEXTURE_WRAP_S, wrap[mode0 & 3]);
     glSamplerParameteri(smp, GL_TEXTURE_WRAP_T, wrap[(mode0 >> 2) & 3]);
-    glSamplerParameteri(smp, GL_TEXTURE_MAG_FILTER, (mode0 >> 4) & 1 ? GL_LINEAR : GL_NEAREST);
+    bool mag_lin = (mode0 >> 4) & 1;
     int minf = (mode0 >> 5) & 7;          // bit 2: linear base filter, bits 0-1: mip filter (0 none, 1 nearest, 2 linear)
     bool lin = minf & 4;
+    if (g_cfg.tex_filter == 1) mag_lin = lin = false;       // sharp: nearest texels (pixel art stays crisp when scaled up)
+    else if (g_cfg.tex_filter == 2) mag_lin = lin = true;   // smooth: bilinear everywhere
+    glSamplerParameteri(smp, GL_TEXTURE_MAG_FILTER, mag_lin ? GL_LINEAR : GL_NEAREST);
     int mip = minf & 3;
     if (levels > 1 && g_cfg.smooth_textures) mip = 2;            // trilinear
     if (levels <= 1) mip = 0;
@@ -591,15 +615,22 @@ static void bind_texmap(int m) {
             if (game_levels > maxl) game_levels = maxl;
         }
         uint64_t key = (uint64_t)addr << 32 ^ (uint64_t)fmt << 24 ^ (uint64_t)w << 12 ^ h ^ (uint64_t)game_levels << 56;
-        if (fmt >= 8 && fmt <= 10) key ^= (uint64_t)tlut << 40;
+        uint64_t pal_hash = 0;
+        if (fmt >= 8 && fmt <= 10) {
+            int pal_bytes = fmt == 8 ? 32 : 512;   // C4: 16 entries, C8 (and C14, first 256): 256 entries
+            pal_hash = 1469598103934665603ull ^ (uint64_t)tlut_fmt;
+            for (int i = 0; i < pal_bytes; i++) pal_hash = (pal_hash ^ g_tmem[(tlut_addr + i) & 0xFFFFF]) * 1099511628211ull;
+            key ^= pal_hash * 0x9E3779B97F4A7C15ull;
+        }
         TexEntry& e = g_texcache[key];
+        e.used = g_frame;
         bool want_gen = g_cfg.smooth_textures && game_levels == 1 && ((mode0 >> 5) & 4) && w >= 16 && h >= 16;
         if (e.checked != g_tex_epoch || e.gen != want_gen) {
             uint32_t sz = 0;
             for (int l = 0; l < game_levels; l++) sz += tex_size_bytes(fmt, std::max(1, w >> l), std::max(1, h >> l));
-            uint64_t hsh = hash_mem(addr, sz);
-            if (fmt >= 8 && fmt <= 10) for (int i = 0; i < 512; i++) hsh = (hsh ^ g_tmem[(tlut_addr + i) & 0xFFFFF]) * 1099511628211ull;
+            uint64_t hsh = hash_mem(addr, sz) ^ pal_hash;
             if (!e.tex || hsh != e.hash || e.gen != want_gen) {
+                ScopeNs _st(g_ns_tex); g_n_tex++; g_tex_bytes += (uint64_t)w * h * 4;
                 std::vector<uint32_t> px;
                 if (!e.tex) glGenTextures(1, &e.tex);
                 glBindTexture(GL_TEXTURE_2D, e.tex);
@@ -703,10 +734,13 @@ void gx_xf_indexed(uint8_t op, uint32_t arg) {
 
 static void save_ppm(const char* path, const std::vector<uint8_t>& rgba, int w, int h) {
     FILE* f = fopen(path, "wb");
-    if (!f) return;
+    if (!f) { static int n = 0; if (n++ < 3) fprintf(g_log, "[shot] can't write %s\n", path); return; }
+    fprintf(g_log, "[shot] %s\n", path);
     fprintf(f, "P6\n%d %d\n255\n", w, h);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) fwrite(&rgba[((size_t)y * w + x) * 4], 1, 3, f);
+    // one write: 3-byte fwrites per pixel took seconds per shot on the Switch's SD card (6 fps with debug on)
+    std::vector<uint8_t> rgb((size_t)w * h * 3);
+    for (size_t i = 0, n = (size_t)w * h; i < n; i++) { rgb[i * 3] = rgba[i * 4]; rgb[i * 3 + 1] = rgba[i * 4 + 1]; rgb[i * 3 + 2] = rgba[i * 4 + 2]; }
+    fwrite(rgb.data(), 1, rgb.size(), f);
     fclose(f);
 }
 
@@ -818,12 +852,22 @@ static void efb_copy_impl(uint32_t val) {
         }
         g_frame++;
         g_tex_epoch++;
+        if (g_frame % 120 == 0) {   // drop textures unused for 4 s (palette animations make new entries)
+            for (auto it = g_texcache.begin(); it != g_texcache.end();) {
+                if (g_frame - it->second.used > 240) { if (it->second.tex) glDeleteTextures(1, &it->second.tex); it = g_texcache.erase(it); }
+                else ++it;
+            }
+        }
         {
             static uint64_t t0 = now_ns_r(), f0 = 0;
 #ifdef _WIN32
             static bool perf = true;   // perf and audio stats go to the log file every 5 s
 #else
+#ifdef __SWITCH__
+            static bool perf = true;   // no environment on the Switch: always log perf every 5 s
+#else
             static bool perf = getenv("PERF") != nullptr;
+#endif
 #endif
             extern uint64_t g_vi_count, g_ax_frames;
             static uint64_t vi0 = 0, ax0 = 0, gb0 = 0;
@@ -849,6 +893,14 @@ static void efb_copy_impl(uint32_t val) {
                 fprintf(g_log, "[perf] %.1f fps | VI %.1f/s (want 59.9) | audio %.0f/s (want 333) | GX thread busy %.0f%%, copies %.0f%% of time | %.0f draws -> %.0f GL calls per frame\n",
                         (g_frame - f0) / sec, (g_vi_count - vi0) / sec, (g_ax_frames - ax0) / sec, (double)(g_gx_busy_ns.load() - gb0) / 1e7 / sec, g_ns_copy / 1e7 / sec,
                         (double)g_draw_calls_in / std::max<uint64_t>(1, g_frame - f0), (double)g_batches / std::max<uint64_t>(1, g_frame - f0));
+                { extern uint64_t g_es_ns, g_es_bytes, g_nand_ns;
+                  fprintf(g_log, "[perf] new shaders %llu (%.0f ms) | game data read %.1f MB (%.0f ms) | save I/O %.0f ms | %zu shaders total\n",
+                          (unsigned long long)g_n_shader, g_ns_shader / 1e6, g_es_bytes / 1048576.0, g_es_ns / 1e6, g_nand_ns / 1e6, g_progs.size());
+                  fprintf(g_log, "[perf] textures decoded+uploaded %llu (%.1f MB, %.0f ms) | draw submit %.0f ms | per frame: %.2f ms tex, %.2f ms submit\n",
+                          (unsigned long long)g_n_tex, g_tex_bytes / 1048576.0, g_ns_tex / 1e6, g_ns_submit / 1e6,
+                          g_ns_tex / 1e6 / std::max<uint64_t>(1, g_frame - f0), g_ns_submit / 1e6 / std::max<uint64_t>(1, g_frame - f0));
+                  g_n_tex = g_ns_tex = g_tex_bytes = g_ns_submit = 0;
+                  g_n_shader = g_ns_shader = 0; g_es_ns = g_es_bytes = g_nand_ns = 0; }
                 g_draw_calls_in = g_batches = 0;
                 fflush(g_log);
                 t0 = t; f0 = g_frame; g_ns_draw = g_ns_copy = 0; gb0 = g_gx_busy_ns.load(); vi0 = g_vi_count; ax0 = g_ax_frames;
@@ -884,7 +936,7 @@ static void efb_copy_impl(uint32_t val) {
             save_ppm(path, px, w * RS, h * RS);
         }
         gl_platform_present(g_xfb_tex, w * RS, h * RS);
-        if (g_cfg.resolution_scale != RS || std::max(1, g_cfg.msaa) != g_cfg_msaa_seen) { g_cfg_msaa_seen = g_cfg.msaa; resize_efb(g_cfg.resolution_scale); }
+        if (config_render_scale() != RS || std::max(1, g_cfg.msaa) != g_cfg_msaa_seen) { g_cfg_msaa_seen = g_cfg.msaa; resize_efb(config_render_scale()); }
         glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
     } else {
         int tw = half ? w / 2 : w, th = half ? h / 2 : h;
@@ -948,8 +1000,7 @@ void gx_bp_hook(uint32_t reg, uint32_t val) {
         uint32_t src = ((g_gx.bp[0x64] & 0xFFFFFF) << 5) | 0x80000000u;
         uint32_t tm = (val & 1023) << 9, bytes = ((val >> 10) & 0x7FF) << 5;
         for (uint32_t i = 0; i < bytes; i++) g_tmem[(tm + i) & 0xFFFFF] = R8(src + i);
-        g_tex_epoch++;
-        return;
+        return;   // palette contents are in the texture cache key: nothing to invalidate
     }
     if (reg == 0x52) {
         if (ensure_gl()) efb_copy(val);
@@ -968,6 +1019,7 @@ static GLuint g_ibo = 0;
 
 void gx_flush() {
     if (g_bidx.empty()) { g_batch.clear(); g_batch_open = false; return; }
+    ScopeNs _ss(g_ns_submit);
     gl_platform_make_current();
     glBindVertexArray(g_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_vbo);

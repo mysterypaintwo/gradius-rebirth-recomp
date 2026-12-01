@@ -6,23 +6,47 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <cerrno>
+#include <cstdio>
 
 namespace fs = std::filesystem;
 static fs::path g_nand;
+// non-throwing checks: an odd path must give an IOS error code, not an uncaught filesystem_error
+static bool fexists(const fs::path& p) { std::error_code e; return fs::exists(p, e); }
+static bool fisdir(const fs::path& p) { std::error_code e; return fs::is_directory(p, e); }
 
 enum { FS_EINVAL = -101, FS_EACCESS = -102, FS_EEXIST = -105, FS_ENOENT = -106 };
 
 void nand_init(const char* root) {
     // saves live in a "nand" folder next to the game data folder
+#ifdef __SWITCH__
+    fs::path r = fs::path(root);     // "sdmc:/..." isn't absolute to std::filesystem: absolute() would prepend the cwd
+#else
     fs::path r = fs::absolute(fs::path(root));
+#endif
     if (r.filename().empty()) r = r.parent_path();
     g_nand = r.parent_path() / "nand";
     std::error_code ec;
     {
                 char p[64]; snprintf(p, sizeof p, "title/%08x/%08x/data", (unsigned)(g_title.title_id >> 32), (unsigned)g_title.title_id);
         fs::create_directories(g_nand / p, ec);
+        // a 0-byte save is a file created by a run that died before writing it; the game then
+        // sees a length mismatch, tries to recreate it, gets "exists" (-6) and stops with
+        // "fatal nand error". Remove such files so it recreates the save from scratch.
+        std::vector<fs::path> empty;
+        for (auto& e : fs::directory_iterator(g_nand / p, ec)) {
+            std::error_code e2;
+            if (e.is_regular_file(e2) && e.file_size(e2) == 0) empty.push_back(e.path());
+        }
+        for (auto& f : empty) {
+            fprintf(g_log, "[nand] removing empty save file %s\n", f.filename().string().c_str());
+            fs::remove(f, ec);
+        }
     }
     fs::create_directories(g_nand / "shared2/sys", ec);
+    // IOS empties /tmp at every boot; a left-over /tmp/sys/<file> from an interrupted save makes the
+    // game's NANDSafeOpen fail with "exists" (-6)
+    fs::remove_all(g_nand / "tmp", ec);
     fs::create_directories(g_nand / "tmp", ec);
     fprintf(g_log, "[nand] root %s\n", g_nand.string().c_str());
 }
@@ -33,45 +57,100 @@ static fs::path host_path(const std::string& p) {
 }
 
 // ---------------------------------------------------------------- files
+// One host FILE per open guest file (opening and closing a stream for every read/write made a
+// 1 MB save take seconds on the Switch's SD card). Data moves straight between guest RAM and
+// the stream: save data is bytes, so no swapping is needed.
+#include <set>
 struct NandFile {
     fs::path path;
     uint32_t pos = 0;
     int mode = 0;
+    FILE* fp = nullptr;
 };
+static std::set<NandFile*> g_open_files;
+
+static FILE* nf_stream(NandFile* f) {
+    if (!f->fp) {
+        f->fp = fopen(f->path.string().c_str(), (f->mode & 2) ? "r+b" : "rb");
+        if (f->fp) setvbuf(f->fp, nullptr, _IOFBF, 64 * 1024);
+    }
+    return f->fp;
+}
+static void nf_release(NandFile* f) { if (f->fp) { fclose(f->fp); f->fp = nullptr; } }
+// the Switch can't delete or rename a file that is open: drop our streams on it first
+static void release_streams_under(const fs::path& p) {
+    std::string ps = p.string();
+    for (NandFile* f : g_open_files) {
+        std::string fsn = f->path.string();
+        if (fsn == ps || fsn.compare(0, ps.size() + 1, ps + "/") == 0) nf_release(f);
+    }
+}
+static int64_t nf_size(NandFile* f) {
+    FILE* fp = nf_stream(f);
+    if (!fp) return -1;
+    fflush(fp);
+    long cur = ftell(fp);
+    fseek(fp, 0, SEEK_END);
+    long n = ftell(fp);
+    fseek(fp, cur, SEEK_SET);
+    return n;
+}
+// guest range as one host pointer, when it doesn't cross a memory window
+static uint8_t* guest_span(uint32_t a, uint32_t len) {
+    if (!len) return MEM + xl(a);
+    return xl(a + len - 1) - xl(a) == len - 1 ? MEM + xl(a) : nullptr;
+}
 
 int32_t nand_open(const std::string& path, uint32_t mode, void** handle) {
     fs::path hp = host_path(path);
-    if (!fs::exists(hp) || fs::is_directory(hp)) return FS_ENOENT;
-    auto* f = new NandFile{hp, 0, (int)mode};
+    if (!fexists(hp) || fisdir(hp)) return FS_ENOENT;
+    auto* f = new NandFile{hp, 0, (int)mode, nullptr};
+    if (!nf_stream(f)) { delete f; return FS_EACCESS; }
+    g_open_files.insert(f);
     *handle = f;
     return 0;
 }
-void nand_close(void* h) { delete (NandFile*)h; }
+void nand_close(void* h) {
+    auto* f = (NandFile*)h;
+    nf_release(f);
+    g_open_files.erase(f);
+    delete f;
+}
 int32_t nand_read(void* h, uint32_t dst, uint32_t len) {
     auto* f = (NandFile*)h;
-    std::ifstream in(f->path, std::ios::binary);
-    in.seekg(f->pos);
-    std::vector<char> buf(len);
-    in.read(buf.data(), len);
-    uint32_t got = (uint32_t)in.gcount();
-    for (uint32_t i = 0; i < got; i++) W8(dst + i, (uint8_t)buf[i]);
-    f->pos += got;
+    FILE* fp = nf_stream(f);
+    if (!fp) return FS_EACCESS;
+    fseek(fp, f->pos, SEEK_SET);
+    size_t got;
+    if (uint8_t* p = guest_span(dst, len)) got = fread(p, 1, len, fp);
+    else {
+        std::vector<uint8_t> buf(len);
+        got = fread(buf.data(), 1, len, fp);
+        for (size_t i = 0; i < got; i++) W8(dst + (uint32_t)i, buf[i]);
+    }
+    f->pos += (uint32_t)got;
     return (int32_t)got;
 }
 int32_t nand_write(void* h, uint32_t src, uint32_t len) {
     auto* f = (NandFile*)h;
-    std::vector<char> buf(len);
-    for (uint32_t i = 0; i < len; i++) buf[i] = (char)R8(src + i);
-    std::fstream io(f->path, std::ios::binary | std::ios::in | std::ios::out);
-    io.seekp(f->pos);
-    io.write(buf.data(), len);
-    f->pos += len;
-    return (int32_t)len;
+    if (!(f->mode & 2)) return FS_EACCESS;
+    FILE* fp = nf_stream(f);
+    if (!fp) return FS_EACCESS;
+    fseek(fp, f->pos, SEEK_SET);
+    size_t put;
+    if (uint8_t* p = guest_span(src, len)) put = fwrite(p, 1, len, fp);
+    else {
+        std::vector<uint8_t> buf(len);
+        for (uint32_t i = 0; i < len; i++) buf[i] = R8(src + i);
+        put = fwrite(buf.data(), 1, len, fp);
+    }
+    f->pos += (uint32_t)put;
+    return (int32_t)put;
 }
 int32_t nand_seek(void* h, int32_t off, int32_t whence) {
     auto* f = (NandFile*)h;
-    std::error_code ec;
-    int64_t size = (int64_t)fs::file_size(f->path, ec);
+    int64_t size = nf_size(f);
+    if (size < 0) return FS_EACCESS;
     int64_t base = whence == 0 ? 0 : whence == 1 ? f->pos : size;
     int64_t np = base + off;
     if (np < 0 || np > size) return FS_EINVAL;
@@ -80,8 +159,8 @@ int32_t nand_seek(void* h, int32_t off, int32_t whence) {
 }
 int32_t nand_filestats(void* h, uint32_t out) {
     auto* f = (NandFile*)h;
-    std::error_code ec;
-    W32(out, (uint32_t)fs::file_size(f->path, ec));
+    int64_t size = nf_size(f);
+    W32(out, (uint32_t)(size < 0 ? 0 : size));
     W32(out + 4, f->pos);
     return 0;
 }
@@ -109,7 +188,7 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
             return 0;
         case 0x03: { // CreateDir(attr)
             fs::path p = host_path(path_at(in + 6));
-            if (fs::exists(p)) return FS_EEXIST;
+            if (fexists(p)) return FS_EEXIST;
             fs::create_directories(p, ec);
             return 0;
         }
@@ -117,7 +196,7 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
         case 0x06: { // GetAttr(path) -> attr
             std::string gp = path_at(in);
             fs::path p = host_path(gp);
-            if (!fs::exists(p)) return FS_ENOENT;
+            if (!fexists(p)) return FS_ENOENT;
             for (uint32_t i = 0; i < outlen; i++) W8(out + i, 0);
             W32(out, 0x1000); W16(out + 4, 0x3031);               // owner / group
             for (size_t i = 0; i < gp.size() && i < 63; i++) W8(out + 6 + i, gp[i]);
@@ -126,21 +205,38 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
         }
         case 0x07: { // Delete
             fs::path p = host_path(path_at(in));
-            if (!fs::exists(p)) return FS_ENOENT;
+            if (!fexists(p)) return FS_ENOENT;
+            release_streams_under(p);
             fs::remove_all(p, ec);
             return 0;
         }
         case 0x08: { // Rename(old[64], new[64])
             fs::path a = host_path(path_at(in)), b = host_path(path_at(in + 64));
-            if (!fs::exists(a)) return FS_ENOENT;
-            fs::remove_all(b, ec);
-            fs::rename(a, b, ec);
-            return ec ? FS_EINVAL : 0;
+            if (!fexists(a)) return FS_ENOENT;
+            release_streams_under(a);
+            release_streams_under(b);
+            if (fexists(b)) {
+                if (fisdir(b)) fs::remove_all(b, ec);
+                else if (::remove(b.string().c_str()) != 0)
+                    fprintf(g_log, "[nand] rename: removing %s failed (errno %d)\n", b.string().c_str(), errno);
+                ec.clear();
+            }
+            if (::rename(a.string().c_str(), b.string().c_str()) == 0) return 0;
+            fprintf(g_log, "[nand] rename %s -> %s failed (errno %d); copying instead\n", a.string().c_str(), b.string().c_str(), errno);
+            if (fisdir(a)) return FS_EINVAL;
+            {
+                std::ifstream in(a, std::ios::binary);
+                std::ofstream out(b, std::ios::binary | std::ios::trunc);
+                out << in.rdbuf();
+                if (!in || !out) { fprintf(g_log, "[nand] copy failed\n"); return FS_EINVAL; }
+            }
+            ::remove(a.string().c_str());
+            return 0;
         }
         case 0x09: { // CreateFile(attr)
             fs::path p = host_path(path_at(in + 6));
-            if (fs::exists(p)) return FS_EEXIST;
-            if (!fs::exists(p.parent_path())) return FS_ENOENT;
+            if (fexists(p)) return FS_EEXIST;
+            if (!fexists(p.parent_path())) return FS_ENOENT;
             std::ofstream(p, std::ios::binary);
             return 0;
         }
@@ -162,7 +258,7 @@ int32_t fs_ioctlv(uint32_t cmd, uint32_t nin, uint32_t nio, uint32_t vec) {
     std::error_code ec;
     if (cmd == 0x04) {   // ReadDir
         fs::path p = host_path(path_at(vptr(0)));
-        if (!fs::is_directory(p)) return FS_ENOENT;
+        if (!fisdir(p)) return FS_ENOENT;
         std::vector<std::string> names;
         for (auto& e : fs::directory_iterator(p, ec)) names.push_back(e.path().filename().string());
         if (nio == 1 && nin == 1) { W32(vptr(1), (uint32_t)names.size()); return 0; }

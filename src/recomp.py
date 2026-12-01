@@ -59,7 +59,14 @@ class Gen:
             out.append('c->ctr--;')
             parts.append('c->ctr == 0' if bo & 2 else 'c->ctr != 0')
         if not bo & 16:
-            parts.append(f'crb(c,{bi})' if bo & 8 else f'!crb(c,{bi})')
+            fz = getattr(self, 'fused', None)   # (cr field, 'c' or 'u') of the compare just before
+            if fz and bi // 4 == fz[0] and bi % 4 != 3:
+                x, y = f'{fz[1]}A', f'{fz[1]}B'
+                t = (f'{x}<{y}', f'{x}>{y}', f'{x}=={y}')[bi % 4]
+                parts.append(f'({t})' if bo & 8 else f'!({t})')
+                self.stats['cmp_branch_fused'] += 1
+            else:
+                parts.append(f'crb(c,{bi})' if bo & 8 else f'!crb(c,{bi})')
         return ' && '.join(parts) if parts else 'true'
 
     def call(self, t, pc):
@@ -166,13 +173,18 @@ class Gen:
             e(f'{R(d)}=addc(c,~{R(a)},{u32(simm)},1);'); return
         if m == 'mulli':
             e(f'{R(d)}=(uint32_t)((int32_t){R(a)}*(int32_t){simm});'); return
+        fuse = getattr(self, 'fuse_next', False)   # the next instruction is a bc on this field
         if m == 'cmpi':
+            if fuse: e(f'cA=(int32_t){R(a)}; cB={simm}; cmps(c,{f["crf"]},cA,cB);'); return
             e(f'cmps(c,{f["crf"]},(int32_t){R(a)},{simm});'); return
         if m == 'cmpli':
+            if fuse: e(f'uA={R(a)}; uB={u32(uimm)}; cmpu(c,{f["crf"]},uA,uB);'); return
             e(f'cmpu(c,{f["crf"]},{R(a)},{u32(uimm)});'); return
         if m == 'cmp':
+            if fuse: e(f'cA=(int32_t){R(a)}; cB=(int32_t){R(b)}; cmps(c,{f["crf"]},cA,cB);'); return
             e(f'cmps(c,{f["crf"]},(int32_t){R(a)},(int32_t){R(b)});'); return
         if m == 'cmpl':
+            if fuse: e(f'uA={R(a)}; uB={R(b)}; cmpu(c,{f["crf"]},uA,uB);'); return
             e(f'cmpu(c,{f["crf"]},{R(a)},{R(b)});'); return
         if m in ('ori', 'oris', 'xori', 'xoris', 'andi.', 'andis.'):
             v = uimm << 16 if m.endswith(('is', 'is.')) else uimm
@@ -219,6 +231,9 @@ class Gen:
         # ---------------- loads / stores ----------------
         ld = {'lwz': 'R32', 'lbz': 'R8', 'lhz': 'R16', 'lha': '(uint32_t)(int32_t)(int16_t)R16'}
         st = {'stw': 'W32', 'stb': 'W8', 'sth': 'W16'}
+        if a == 1:   # stack (r1): plain RAM, no hardware-register / mirror check (ppc.h R32S etc.)
+            ld = {k: v.replace('R16', 'R16S').replace('R32', 'R32S').replace('R8', 'R8S') for k, v in ld.items()}
+            st = {k: v + 'S' for k, v in st.items()}
         base = m.rstrip('ux') if m not in ('lhzx', 'lhax', 'lhzux', 'lhaux') else m[:3]
         if m in ('lwz', 'lbz', 'lhz', 'lha'):
             e(f'{R(d)}={ld[m]}({RA0(a)}+{u32(simm)});'); return
@@ -257,16 +272,17 @@ class Gen:
             idx = 'x' in m
             upd = m.endswith('u') or m.endswith('ux')
             ea = f'{R(a) if upd else RA0(a)}+' + (R(b) if idx else u32(simm))
+            sfx = 'S' if a == 1 and not idx else ''
             if m.startswith('lfs'):
-                e(f'{{uint32_t ea={ea}; {F(d)}={P1(d)}=RF32(ea);' + (f' {R(a)}=ea;' if upd else '') + '}')
+                e(f'{{uint32_t ea={ea}; {F(d)}={P1(d)}=RF32{sfx}(ea);' + (f' {R(a)}=ea;' if upd else '') + '}')
             else:
-                e(f'{{uint32_t ea={ea}; {F(d)}=RF64(ea);' + (f' {R(a)}=ea;' if upd else '') + '}')
+                e(f'{{uint32_t ea={ea}; {F(d)}=RF64{sfx}(ea);' + (f' {R(a)}=ea;' if upd else '') + '}')
             return
         if m in ('stfs', 'stfsu', 'stfsx', 'stfsux', 'stfd', 'stfdu', 'stfdx', 'stfdux'):
             idx = 'x' in m
             upd = m.endswith('u') or m.endswith('ux')
             ea = f'{R(a) if upd else RA0(a)}+' + (R(b) if idx else u32(simm))
-            fn = 'WF32' if m.startswith('stfs') else 'WF64'
+            fn = ('WF32' if m.startswith('stfs') else 'WF64') + ('S' if a == 1 and not idx else '')
             e(f'{{uint32_t ea={ea}; {fn}(ea,{F(d)});' + (f' {R(a)}=ea;' if upd else '') + '}')
             return
         if m == 'stfiwx':
@@ -453,13 +469,28 @@ class Gen:
             out.append('}')
             return '\n'.join(out)
         if start >= 0x80006F20 and not name.startswith(('fn_', 'dtor_', '@', 'jumptable')):
-            out.append(f'  trace_call(0x{start:08X}u);')
+            out.append(f'  TRACE_CALL(0x{start:08X}u);')
+        # operands of a compare whose CR field the very next instruction (a bc, not a label) tests
+        out.append('  int32_t cA, cB; uint32_t uA, uB; (void)cA; (void)cB; (void)uA; (void)uB;')
         for pc in range(start, end, 4):
             if pc in labels:
                 out.append(f'L_{pc:08X}:;')
             body = []
-            self.ins(pc, self.dol.word(pc), start, end, labels, body)
+            w = self.dol.word(pc)
+            m0, f0 = decode(w)
+            self.fuse_next = False
+            if m0 in ('cmp', 'cmpi', 'cmpl', 'cmpli') and pc + 4 < end and (pc + 4) not in labels:
+                m1, f1 = decode(self.dol.word(pc + 4))
+                if m1 == 'bc' and not f1['bo'] & 16 and f1['bi'] // 4 == f0['crf'] and f1['bi'] % 4 != 3:
+                    self.fuse_next = True
+            prev = getattr(self, 'pending_fuse', None)
+            self.fused = prev
+            self.ins(pc, w, start, end, labels, body)
+            self.fused = None
+            self.pending_fuse = (f0['crf'], 'c' if m0 in ('cmp', 'cmpi') else 'u') if self.fuse_next else None
+            self.fuse_next = False
             out.append('  ' + ' '.join(body) + f' // {pc:08X}')
+        self.pending_fuse = None
         out.append('}')
         return '\n'.join(out)
 

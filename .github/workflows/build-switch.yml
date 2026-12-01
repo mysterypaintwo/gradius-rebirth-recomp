@@ -1,0 +1,73 @@
+name: Build Switch
+
+# Builds the Nintendo Switch homebrew (gradius.nro) in devkitPro's devkitA64 container and zips it
+# in the SD card layout (switch/GradiusNX/gradius.nro).
+#   - every push to main: the zip is attached to the run as an artifact
+#   - a pushed tag v* (e.g. v0.5.0), or "Run workflow" with a tag filled in: the zip is published as a GitHub Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create (e.g. v0.5.0). Leave empty to only build.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  nro:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkita64:latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then T="$GITHUB_REF_NAME"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then T="${{ github.event.inputs.tag }}"
+          else T=""; fi
+          if [[ -n "$T" ]]; then V="${T#v}"; else V="dev-${GITHUB_SHA::7}"; fi
+          echo "TAG=$T" >> "$GITHUB_ENV"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "ZIP=ReBirthNX-$V.zip" >> "$GITHUB_ENV"
+
+      - name: Portlibs (SDL2, mesa)
+        run: dkp-pacman -Sy --needed --noconfirm switch-sdl2 switch-mesa switch-libdrm_nouveau
+
+      - name: Build
+        working-directory: src
+        shell: bash
+        run: |
+          cmake -S . -B build-nx -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release \
+                -DNRO_NAME="ReBirthNX" -DNRO_AUTHOR="SodaSoba1" -DNRO_VERSION="$VERSION" -DNRO_ICON=$PWD/icon.jpg
+          cmake --build build-nx -j3
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p pkg/switch/GradiusNX
+          cp src/build-nx/gradius.nro pkg/switch/GradiusNX/
+          sed "s/@VERSION@/$VERSION/" dist/README-switch.txt > pkg/switch/GradiusNX/README.txt
+          cp LICENSE THIRD_PARTY_NOTICES.md src/runtime/ipl-font-licenses.txt pkg/switch/GradiusNX/
+          (cd pkg && cmake -E tar cf "../$ZIP" --format=zip switch)
+          ls -l "$ZIP"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP }}
+          path: pkg/
+
+      - name: Release
+        if: env.TAG != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ReBirthNX ${{ env.TAG }}
+          files: ${{ env.ZIP }}
+          generate_release_notes: true

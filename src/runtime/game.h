@@ -1,10 +1,12 @@
-// Per-game constants for Gradius ReBirth (WGGE v257 "Updated", WiiWare, NTSC-U).
+// Per-game constants for Gradius ReBirth (USA, WiiWare, title WGDE 00010001-57474445, v257).
 // Addresses come from config/symbols.txt (dtk + naming passes vs Castlevania/Contra ReBirth, Chocobo);
 // r13 offsets were read from the instruction that loads the variable in the named SDK function.
 #pragma once
 #define GAME_NAME        "Gradius ReBirth"
 #define GAME_EXE         "gradius"
 #define GAME_INI         "gradius.ini"
+#define GAME_VERSION_TEXT "Gradius ReBirth (USA, WiiWare, WGDE, v257)"
+#define GAME_DOL_SHA1    "ce8939570323401023f44f172e74fd8346d55e84"   // main.dol the code in gen/ was made from
 
 #define G_AX_RESUME_CB          0x800EE110u   // __AXDSPResumeCallback
 #define G_DECREMENTER_CB        0x800C6B50u   // DecrementerExceptionCallback

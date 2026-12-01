@@ -1,3 +1,4 @@
+#include "host_thread.h"
 // Host-driven device events (vertical retrace, ...)
 #include "hle.h"
 #include "game.h"
@@ -50,7 +51,7 @@ static void vi_thread() {
 
 void devices_start2();
 void devices_start() {
-    std::thread(vi_thread).detach();
+    host_thread_spawn(vi_thread, 256u << 10, HOST_CORE_IO, true);
     devices_start2();
 }
 
@@ -96,4 +97,4 @@ static void dec_thread() {
         }
     }
 }
-void devices_start2() { std::thread(dec_thread).detach(); }
+void devices_start2() { host_thread_spawn(dec_thread, 256u << 10, HOST_CORE_IO, true); }

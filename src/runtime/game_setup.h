@@ -5,3 +5,6 @@ bool game_setup_from_wad(const std::string& wad_path, const std::string& dlc_pat
 bool game_setup_from_disc(const std::string& image_path, const std::string& out_dir, std::string& err);
 // 1 = game folder made, 0 = no WAD / image next to the exe, -1 = failed (err says why)
 int game_setup_auto(const std::string& exedir, const std::string& game_dir, bool disc_game, std::string& err, std::string& used);
+// Optional progress report for the first-start unpack (fraction 0..1, short step text). Set by the
+// platform layer to draw a progress bar; called on the thread doing the setup.
+extern void (*g_setup_progress)(float fraction, const char* step);

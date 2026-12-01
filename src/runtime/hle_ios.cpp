@@ -1,3 +1,4 @@
+#include <chrono>
 // IOS (Starlet) replacement at the IPC request level.
 // __ios_Ipc2(request, callback) is replaced: requests are serviced on the host.
 #include "hle.h"
@@ -48,23 +49,55 @@ int32_t nand_read(void* h, uint32_t dst, uint32_t len);
 int32_t nand_write(void* h, uint32_t src, uint32_t len);
 int32_t nand_seek(void* h, int32_t off, int32_t whence);
 int32_t nand_filestats(void* h, uint32_t out);
+// save-file traffic is rare: log every /dev/fs call and every failing file op (no env vars on the Switch)
+static std::string fs_arg_path(uint32_t cmd, uint32_t in, uint32_t inlen) {
+    if (!inlen) return "";
+    uint32_t p = (cmd == 0x03 || cmd == 0x09) ? in + 6 : in;   // CreateDir/CreateFile: attr header first
+    std::string s;
+    for (int i = 0; i < 64; i++) { char c = (char)R8(p + i); if (!c) break; s += c; }
+    if (cmd == 0x08) { s += " -> "; for (int i = 0; i < 64; i++) { char c = (char)R8(in + 64 + i); if (!c) break; s += c; } }
+    return s;
+}
 struct FsDev : IosDev {
-    int32_t ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32_t outlen) override { return fs_ioctl(cmd, in, inlen, out, outlen); }
-    int32_t ioctlv(uint32_t cmd, uint32_t nin, uint32_t nio, uint32_t vec) override { return fs_ioctlv(cmd, nin, nio, vec); }
+    int32_t ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32_t outlen) override {
+        int32_t r = fs_ioctl(cmd, in, inlen, out, outlen);
+        fprintf(g_log, "[fs] ioctl %X %s -> %d\n", cmd, fs_arg_path(cmd, in, inlen).c_str(), r);
+        return r;
+    }
+    int32_t ioctlv(uint32_t cmd, uint32_t nin, uint32_t nio, uint32_t vec) override {
+        int32_t r = fs_ioctlv(cmd, nin, nio, vec);
+        fprintf(g_log, "[fs] ioctlv %X -> %d\n", cmd, r);
+        return r;
+    }
 };
+extern uint64_t g_es_ns, g_es_bytes, g_nand_ns;
 struct NandFileDev : IosDev {
     void* h = nullptr;
     ~NandFileDev() { if (h) nand_close(h); }
-    int32_t read(uint32_t buf, uint32_t len) override { return nand_read(h, buf, len); }
-    int32_t write(uint32_t buf, uint32_t len) override { return nand_write(h, buf, len); }
-    int32_t seek(int32_t off, int32_t whence) override { return nand_seek(h, off, whence); }
-    int32_t ioctl(uint32_t cmd, uint32_t, uint32_t, uint32_t out, uint32_t) override { return cmd == 0x0B ? nand_filestats(h, out) : 0; }
+    template <class F> int32_t timed(F fn) {
+        auto t0 = std::chrono::steady_clock::now(); int32_t r = fn();
+        g_nand_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        return r;
+    }
+    int32_t chk(const char* op, int32_t r, int64_t a, int64_t b) {
+        if (r < 0) fprintf(g_log, "[fs] %s %s (%lld, %lld) -> %d\n", op, name.c_str(), (long long)a, (long long)b, r);
+        return r;
+    }
+    int32_t read(uint32_t buf, uint32_t len) override { return chk("read", timed([&] { return nand_read(h, buf, len); }), buf, len); }
+    int32_t write(uint32_t buf, uint32_t len) override { return chk("write", timed([&] { return nand_write(h, buf, len); }), buf, len); }
+    int32_t seek(int32_t off, int32_t whence) override { return chk("seek", nand_seek(h, off, whence), off, whence); }
+    int32_t ioctl(uint32_t cmd, uint32_t, uint32_t, uint32_t out, uint32_t) override {
+        if (cmd == 0x0B) return nand_filestats(h, out);
+        fprintf(g_log, "[fs] file ioctl %X on %s (ignored)\n", cmd, name.c_str());
+        return 0;
+    }
 };
 
 // /dev/es: title identity, TMD/ticket views and content access for the running WiiWare title.
 // Contents are read from <game>/content/<index>.app (already decrypted).
 #include "title.h"
 #include <vector>
+uint64_t g_es_ns = 0, g_es_bytes = 0, g_nand_ns = 0;   // perf log: game data reads, save file I/O
 struct EsContent { FILE* f = nullptr; uint64_t size = 0, pos = 0; uint32_t index = 0; };
 static std::map<int32_t, EsContent> g_cfds;
 static int32_t g_next_cfd = 0;
@@ -136,11 +169,17 @@ struct EsDev : IosDev {
             auto& e = it->second;
             uint32_t dst = vptr(1), len = vlen(1);
             uint64_t n = std::min<uint64_t>(len, e.size - std::min(e.pos, e.size));
-            std::vector<uint8_t> tmp((size_t)n);
+            auto t0 = std::chrono::steady_clock::now();
             fseek(e.f, (long)e.pos, SEEK_SET);
-            n = fread(tmp.data(), 1, (size_t)n, e.f);
-            if (n) memcpy(MEM + xl(dst), tmp.data(), (size_t)n);
+            if (n && xl(dst + (uint32_t)n - 1) - xl(dst) == n - 1) n = fread(MEM + xl(dst), 1, (size_t)n, e.f);   // straight into guest RAM
+            else {
+                std::vector<uint8_t> tmp((size_t)n);
+                n = fread(tmp.data(), 1, (size_t)n, e.f);
+                for (uint64_t i = 0; i < n; i++) W8(dst + (uint32_t)i, tmp[i]);
+            }
             e.pos += n;
+            g_es_bytes += n;
+            g_es_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
             return (int32_t)n;
         }
         case 0x23: {                                                                   // SeekContent(cfd, off, whence)

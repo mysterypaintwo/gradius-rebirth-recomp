@@ -1,126 +1,193 @@
-# Gradius ReBirth (Updated, v257) - native recompilation
+# ReBirthNX - Gradius ReBirth for Nintendo Switch (native recompilation)
 
-A static recompilation of **Gradius ReBirth (Updated, v257)** (WiiWare, NTSC-U, title `WGRE`) to native code. The game's
-PowerPC executable is translated to C++ and runs on Windows (and Linux) with a small runtime that
-replaces the Wii hardware, IOS and the DSP.
+ReBirthNX runs **Gradius ReBirth** (WiiWare) natively on a Nintendo Switch as a homebrew `.nro`. It is a
+fork of [darkuni/gradius-rebirth-recomp](https://github.com/darkuni/gradius-rebirth-recomp), a **static
+recompilation** of the game: the Wii's PowerPC executable is translated ahead of time into C++, and a small
+runtime stands in for the Wii hardware, IOS and the audio DSP. There is no emulator in the loop; the
+translated game code is compiled for the Switch's ARM CPU and drawn with OpenGL.
 
-![Running from the recompiled code](docs/boot-sequence.png)
+![First start: the WAD is unpacked with a progress bar](docs/splash.png)
 
-**No game data is included.** You need your own copy of the game as a WAD (WiiWare, NTSC-U).
+**No game data is included.** You need your own Gradius ReBirth WAD (see [Which WAD](#which-wad)).
 
-## Download
+## How this fork differs from the original
 
-Get the latest `GradiusReBirth-<version>-win64.zip` from [Releases](https://github.com/darkuni/gradius-rebirth-recomp/releases),
-unzip it, put your WAD in the same folder and run `gradius.exe`: the first start builds the
-`game` folder from it. Nothing else to install. The zip's `README.txt` has the controls and keys. To build it yourself, see
-[Building](#building).
+The original project ([darkuni/gradius-rebirth-recomp](https://github.com/darkuni/gradius-rebirth-recomp))
+recompiled the game and built it for **Windows** (and headless Linux). This fork keeps that recompilation and
+runtime and adds a **Nintendo Switch port**, plus work aimed at the Switch's hardware:
+
+| Area | Original (Windows) | This fork (Switch) |
+| --- | --- | --- |
+| Platform | Windows exe, SDL2 window | Switch `.nro` (libnx, mesa EGL/OpenGL 3.3, SDL2 audio), handheld and docked |
+| Release | Windows zip | `.nro` zip built by GitHub Actions on every `v*` tag |
+| First start | Unpacks the WAD (console text) | Boot screen with the ReBirthNX logo, word-wrapped status and a **progress bar** while the WAD is unpacked |
+| Settings | In-game menu (F1) | In-game menu (**+ and - together**) and a **pre-launch menu** (hold L/ZL while starting), both on the Switch screen |
+| Controls | Wii Remote / Nunchuk / Classic layouts | Pro Controller, Joy-Con pair and handheld mapped to the **Classic Controller**, button for button |
+| Picture | Resolution, MSAA, anisotropic, trilinear | Adds screen filters (**sharp bilinear, nearest, scanlines with adjustable strength, CRT mask, Scale2x**), a **sprite filter** (sharp / smooth), **Wii pixel aspect** (10:11) and **integer scaling** |
+| Performance | - | Recompiler emits faster code (see below), optional **CPU boost** (1785 MHz) and **GPU boost** (460 / 768 MHz), both off by default and restored on exit |
+
+Recompiler and runtime changes made for the Switch's CPU (they apply to every platform):
+- stack (`r1`) loads and stores skip the hardware-register check: 73,415 sites
+- a compare followed by a branch on the same condition field tests the values directly: 31,822 sites
+- function-entry call tracing is an inline write to a small ring buffer (kept for crash dumps)
+- every other guest memory access has a one-compare fast path
+- the GX command FIFO's read and write positions sit on separate cache lines
+
+## Screenshots
+
+The loading screen at the top and the menu below are rendered from the same font, logo and layout code
+the `.nro` uses (1280x720, handheld).
+
+![Settings menu shown when L or ZL is held at start](docs/boot-menu.png)
+
+Screen filters, illustrated: the filters applied in software to a small upstream frame
+(`docs/boot-sequence.png`), scaled up the way the Switch scales the game's 480 lines to the screen.
+
+![Screen filters: smooth, sharp bilinear, nearest, scanlines, CRT, Scale2x](docs/screen-filters.png)
+
+The original project's test run (health screen, Konami logo, save creation, menus, intro, stage 1),
+all from the recompiled code:
+
+![Boot sequence from the original project](docs/boot-sequence.png)
+
+## What you need
+
+- A Nintendo Switch that runs homebrew (custom firmware with the homebrew menu).
+- Your own **Gradius ReBirth** WAD, as described below.
+- About 70 MB free on the SD card (the WAD plus the unpacked `game` folder).
+
+### Which WAD
+
+Only one version of the game works, because the translated code has this executable's addresses built in:
+
+| | |
+| --- | --- |
+| Game | Gradius ReBirth (USA), WiiWare |
+| Title ID | `WGDE` (`00010001-57474445`) |
+| Title version | 257 |
+| `main.dol` inside the WAD | 2,975,552 bytes, SHA-1 `ce8939570323401023f44f172e74fd8346d55e84` |
+
+On start the runtime checks the SHA-1 of `main.dol` (not of the WAD file) and shows "different version" if it
+doesn't match. The WAD file's own checksum is not checked, since WADs of the same title can be packed
+differently. The European release (`WGDP`) has a different `main.dol` and is not supported.
+
+## Installing and playing
+
+1. Download `ReBirthNX-<version>.zip` from [Releases](https://github.com/sodasoba1/gradius-rebirth-recomp/releases).
+2. Copy its `switch` folder to the root of the SD card, so you have `sdmc:/switch/GradiusNX/gradius.nro`.
+3. Put your WAD in the same folder: `sdmc:/switch/GradiusNX/<any name>.wad`.
+4. Start **ReBirthNX** from the homebrew menu. Starting the homebrew menu through a game (hold R while
+   starting a game) is recommended: that gives the game the full memory and CPU. The Album (applet mode) has
+   less memory and is untested.
+5. The first start unpacks the WAD into `sdmc:/switch/GradiusNX/game` (about a minute, with a progress bar).
+   After that the WAD isn't needed any more.
+
+Files in `sdmc:/switch/GradiusNX/`:
+
+| File | What it is |
+| --- | --- |
+| `gradius.ini` | Settings (made on the first start; the menus write it) |
+| `gradius.log` | Log of the last run; include it with bug reports |
+| `nand/` | Saves |
+| `game/` | The game unpacked from your WAD |
+
+### Controls
+
+Pro Controller, Joy-Con pair or handheld act as a **Wii Classic Controller**, button for button:
+A, B, X, Y, L, R, ZL, ZR, +, -, both sticks and the d-pad. If the game asks for a grip, pick Classic Controller.
+
+| Button | Does |
+| --- | --- |
+| **+ and - together** | Settings menu (d-pad to move and change, A to apply, B to close) |
+| **Hold L or ZL** while starting the `.nro` | Settings menu before the game starts (use it if a setting leaves the screen black) |
+| Right stick click (hold) | Fast-forward |
+| HOME | The Switch's HOME menu (there is no Wii HOME button) |
+
+### Settings
+
+Everything is in both menus and in `gradius.ini`.
+
+| Setting | Options | Notes |
+| --- | --- | --- |
+| Resolution | 1x 640x528, 2x, 3x | Internal render resolution |
+| Resolution docked | Same, 1x, 2x, 3x | Used in the dock |
+| Aspect ratio | 4:3, 4:3 Wii pixel aspect, 16:9 | Wii pixel aspect shows the 640 pixels at the NTSC 10:11 shape (slightly narrower, as on a CRT TV). 16:9 stretches |
+| Scaling | Fit screen, Integer | Integer scales the game's 480 lines by a whole number: even scanlines, smaller picture |
+| Screen filter | Smooth, Sharp bilinear, Nearest, Scanlines, CRT, Scale2x | Sharp, Nearest and Scale2x are made for resolution 1x |
+| Scanline strength | 15% to 90% | For Scanlines and CRT |
+| Sprite filter | Game default, Sharp, Smooth | Sharp keeps the pixel art crisp at 2x/3x |
+| Anti-aliasing, Mipmaps, Anisotropic | | Only affect 3D models and textures seen at an angle, which this game has few of |
+| Game speed | Normal to 8x | Fast-forward |
+| CPU boost | Off (1020 MHz), On (1785 MHz) | The clock retail games use in boost mode; more battery |
+| GPU boost | Off, 460 MHz, 768 MHz | Helps 2x/3x in busy scenes; 768 MHz is the docked clock (more heat and battery in handheld). Never lowers the clock |
+| Frame rate display | Off, On | |
+
+**Suggested:** handheld at resolution 1x with Sharp bilinear or Scanlines; docked at 2x or 3x. With these the
+game runs at 60 fps; at 2x/3x in handheld the busiest scenes can drop frames (the GPU is the limit there,
+which GPU boost addresses).
 
 ## Status
 
-- Boots through the health screen, Konami logo, save creation, title menu, weapon (meter) select and stage gameplay (headless Linux test runs).
-- Windows: same runtime as the Geometry Wars and My Life as a King recomps, which are play-tested on Windows.
-- Menus confirm with the 2 button (gamepad A in the default sideways layout).
+- Plays through the menus and stages on hardware at 60 fps at resolution 1x in the tested stages. A few
+  scenes slow down briefly.
+- Quitting (menu or HOME) ends the process, so you return to the HOME menu rather than the homebrew menu.
+  One report of a system error message after quitting; the Switch recovered on its own.
+- The game's online ranking needs network services that aren't emulated.
+- `wide_view` in `gradius.ini` (a widescreen hack: more playfield at the sides) is experimental and not in the menus.
 
-Changes:
-- **v0.4** (Oct 30, 2026): no Python or setup tool needed - on the first start the game builds its `game` folder
-  from your WAD placed next to the exe (decryption and unpacking are built in).
-- **v0.3** (Oct 30, 2026): graphics (the GX command stream) is processed and drawn on its own thread beside the
-  game thread, like the Wii's GPU; faster vertex handling (index buffers, cached vertex setup); audio is sent
-  to the sound card straight from the mixer (no clicks at 3 ms frame boundaries); `gradius.log` next to the exe.
-- **v0.2.1**: window and event pump on their own UI thread (fixes the window freezing / "Not Responding" on
-  Windows while the game kept running).
-- **v0.2**: audio fixes (no dropped audio periods, 60 ms jitter buffer), game speed 1x-8x, depth and format EFB copies.
+## Building
 
-## Layout
+GitHub Actions builds the `.nro` on every push (`.github/workflows/build-switch.yml`, download from the run's
+Artifacts); pushing a tag such as `v0.5.0` also publishes `ReBirthNX-0.5.0.zip` as a release. Locally, with
+Docker (Windows: in WSL):
+
+```sh
+docker run --rm -it -v "$PWD":/src -w /src/src devkitpro/devkita64:latest bash -c '
+  dkp-pacman -Sy --needed --noconfirm switch-sdl2 switch-mesa switch-libdrm_nouveau &&
+  cmake -S . -B build-nx -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release &&
+  cmake --build build-nx -j2'
+```
+
+Output: `src/build-nx/gradius.nro`. The generated C++ in `src/gen` is committed, so building needs no game
+files. To regenerate it from your own `main.dol` (only needed after changing `src/recomp.py`):
+
+```sh
+python3 tools/prepare_wad.py <your WAD> game          # needs: pip install libWiiPy
+cd src && python3 recomp.py ../game/main.dol symbols.txt gen 300
+```
+
+Technical notes on the Switch port are in [SWITCH.md](SWITCH.md). The Windows build from the original project
+still works (`.github/workflows/build-windows.yml`, `src/mingw.cmake`).
 
 | Path | What it is |
 | --- | --- |
 | `src/recomp.py` | Recompiler: `main.dol` + symbols -> `src/gen/*.cpp` |
+| `src/gen/` | The generated C++ |
 | `src/runtime/` | Runtime: CPU context and memory, threads, IOS, GX -> OpenGL 3.3, AX audio, input |
-| `src/runtime/game.h` | Game-specific addresses the runtime needs |
+| `src/runtime/gl_platform_switch.cpp`, `switch_sys.cpp` | Switch window, input, presentation filters, boot screen, clocks |
 | `src/hle.txt` | Guest functions replaced by host code or stubbed |
 | `config/` | Symbols and decomp-toolkit (dtk) project files |
-| `tools/prepare_wad.py` | Unpacks a WAD into the `game` folder |
+| `tools/` | WAD unpacking, symbol matching, `png_to_header.py` for the menu images |
 
-## Building
+## Credits
 
-The generated C++ is in `src/gen` (made with step 2 from the NTSC-U executable), so step 2 is only needed
-to regenerate it. GitHub Actions builds every push (see `.github/workflows/build-windows.yml`); version tags
-publish a release. Everything below is tested on Ubuntu 24.04; on Windows 10/11 use WSL (`wsl --install -d Ubuntu-24.04`
-in an administrator PowerShell, then open "Ubuntu"). The build cross-compiles a Windows exe.
-
-**1. Tools** (once)
-
-```sh
-sudo apt update
-sudo apt install -y git wget python3 python3-pip cmake ninja-build mingw-w64 g++-mingw-w64-x86-64-posix
-pip install --break-system-packages libWiiPy
-wget https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-devel-2.30.9-mingw.tar.gz
-tar xf SDL2-devel-2.30.9-mingw.tar.gz          # -> ~/SDL2-2.30.9
-```
-
-**2. Unpack your WAD and generate the C++**
-
-```sh
-git clone https://github.com/darkuni/gradius-rebirth-recomp.git
-cd gradius-rebirth-recomp
-python3 tools/prepare_wad.py /mnt/c/path/to/Gradius_Rebirth_Updated_NTSC-U.wad game     # your own WAD (Windows drives are under /mnt/c)
-cd src
-python3 recomp.py ../game/main.dol symbols.txt gen 300
-```
-
-`prepare_wad.py` checks that the game's executable matches the one this recompilation was made from (NTSC-U).
-A different version of the game needs its own symbols and `game.h` addresses.
-
-**3. Build the Windows exe**
-
-```sh
-cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw.cmake -DSDL2_DIR=$HOME/SDL2-2.30.9/x86_64-w64-mingw32
-ninja -C build-win -j1        # the generated code is large: -j1 keeps memory use down (raise it if you have RAM to spare)
-```
-
-**4. Put the game folder together** (example: `C:\Games\gradius`)
-
-```sh
-D=/mnt/c/Games/gradius; mkdir -p $D
-cp build-win/gradius.exe $HOME/SDL2-2.30.9/x86_64-w64-mingw32/bin/SDL2.dll \
-   /usr/x86_64-w64-mingw32/lib/libwinpthread-1.dll runtime/ipl-font-licenses.txt $D/
-cp -r ../game $D/
-```
-
-Linux test build (headless, EGL; writes screenshots): `cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ && ninja -C build`,
-then `SHOT_EVERY=150 SHOT_DIR=shots TIMEOUT=120 ./build/gradius ../game`.
-
-## Running (Windows)
-
-Requirements: 64-bit Windows 10/11 and a GPU with OpenGL 3.3. Run `gradius.exe` from the folder above (or
-`gradius.exe <path to game folder>`).
-
-- **F1 / Esc** (or Start+Back on a gamepad): settings menu - resolution scale, widescreen, vsync, MSAA, texture
-  filtering, controls, game speed. Settings are saved in `gradius.ini`.
-- **F11 / Alt+Enter**: fullscreen. **Hold Tab** (or click the right stick): fast-forward.
-- Saves go in a `nand` folder next to `game`.
-- `gradius.log` next to the exe is the log of the last run - include it with bug reports.
-
-Controls (`controls =` in the ini or the settings menu; pick the matching grip if the game asks):
-
-| Layout | Gamepad | Keyboard |
-| --- | --- | --- |
-| sideways (default): Wii Remote held sideways | d-pad / left stick = move, A = 2, B = 1, X = A, Y = B | arrows = move, X = 2, Z = 1, A = A, S = B |
-| nunchuk: Wii Remote + Nunchuk | left stick = Nunchuk stick, d-pad = remote d-pad, A = A, B = B, X = 1, Y = 2, LB/LT = Z, RB/RT = C | arrows = stick, X = A, Z = B, Shift = Z, C = C, I/J/K/L = d-pad |
-| classic: Classic Controller | buttons by label (A/B/X/Y), LB/RB = L/R, LT/RT = ZL/ZR, both sticks, d-pad | arrows = d-pad, X = A, Z = B, S = X, A = Y, Q/W = L/R, 1/2 = ZL/ZR |
-
-All layouts: Start/Enter = +, Back/Backspace = -, Guide/H = HOME.
+- **[darkuni](https://github.com/darkuni)**: the recompilation itself - the recompiler, the runtime (IOS,
+  GX -> OpenGL, AX audio, input), the symbol work and the first-start setup, in
+  [darkuni/gradius-rebirth-recomp](https://github.com/darkuni/gradius-rebirth-recomp). This fork is built on all of it.
+- **SodaSoba1**: the Nintendo Switch port and the ReBirthNX artwork (logo, icon, menu header).
+- [devkitPro](https://devkitpro.org), [libnx and switchbrew](https://switchbrew.org), mesa and SDL2 for the
+  Switch toolchain and libraries.
+- The [Dolphin](https://dolphin-emu.org) project for the replacement Wii system fonts, and DejaVu for the menu font
+  (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## Disclaimer
 
-This is an unofficial fan project. It is **not affiliated with, endorsed by, or sponsored by** Konami Digital Entertainment, M2 Co., Ltd.
-or Nintendo. *Gradius ReBirth* and all related names and marks belong to their respective owners. This
-repository and its releases contain no game data (graphics, sound, levels): those come from your own
-legally obtained WAD. `src/gen` and the release exe contain code machine-translated from the game's executable.
+This is an unofficial fan project. It is **not affiliated with, endorsed by, or sponsored by** Konami Digital
+Entertainment, M2 Co., Ltd. or Nintendo. *Gradius ReBirth* and all related names and marks belong to their
+respective owners. This repository and its releases contain no game data (graphics, sound, levels): those come
+from your own legally obtained WAD. `src/gen` and the `.nro` contain code machine-translated from the game's executable.
 
 ## License
 
-The project's own code is released under the [MIT License](LICENSE). Bundled third-party
-components (fonts, OpenGL headers) keep their own licenses; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The project's own code is released under the [MIT License](LICENSE). Bundled third-party components (fonts,
+OpenGL headers) keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

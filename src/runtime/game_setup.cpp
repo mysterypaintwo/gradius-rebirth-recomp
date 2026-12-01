@@ -16,6 +16,8 @@
 #include <memory>
 
 namespace fs = std::filesystem;
+void (*g_setup_progress)(float fraction, const char* step) = nullptr;
+static void progress(float f, const char* step) { if (g_setup_progress) g_setup_progress(f, step); }
 
 // ---------------------------------------------------------------- AES-128 (decrypt, CBC)
 namespace {
@@ -237,6 +239,9 @@ bool wad_unpack(const Wad& w, const fs::path& out, std::string& err, std::vector
     if (!write_file(out / "tmd.bin", tmd, w.tmd_n) || !write_file(out / "ticket.bin", tik, w.tik_n)) { err = "cannot write to " + out.string(); return false; }
     int n = be16(tmd + 0x1DE);
     size_t o = w.data;
+    uint64_t total = 0, done = 0;   // progress: every content byte is decrypted once and written once
+    for (int i = 0; i < n; i++) total += 2 * align(be64(tmd + 0x1E4 + 0x24 * i + 8), 16);
+    if (!total) total = 1;
     for (int i = 0; i < n; i++) {
         const uint8_t* r = tmd + 0x1E4 + 0x24 * i;
         uint16_t idx = be16(r + 4);
@@ -244,14 +249,31 @@ bool wad_unpack(const Wad& w, const fs::path& out, std::string& err, std::vector
         if (o + enc > w.raw.size()) { err = "the WAD is truncated"; return false; }
         std::vector<uint8_t> d(w.raw.begin() + o, w.raw.begin() + o + enc);
         uint8_t iv[16] = {(uint8_t)(idx >> 8), (uint8_t)idx};
-        aes.cbc_decrypt(d.data(), d.size(), iv);
+        char step[64];
+        snprintf(step, sizeof step, "Decrypting part %d of %d", i + 1, n);
+        // 1 MiB at a time so the progress bar moves through the big content; CBC carries on with the
+        // last ciphertext block of the previous chunk as the IV
+        const size_t chunk = 1u << 20;
+        for (size_t c = 0; c < d.size(); c += chunk) {
+            size_t k = std::min(chunk, d.size() - c);
+            uint8_t next_iv[16];
+            memcpy(next_iv, d.data() + c + k - 16, 16);
+            aes.cbc_decrypt(d.data() + c, k, iv);
+            memcpy(iv, next_iv, 16);
+            done += k;
+            progress((float)done / total, step);
+        }
         d.resize(size);
         uint8_t h[20];
         sha1(d.data(), d.size(), h);
         if (memcmp(h, r + 0x10, 20) != 0) { err = "content " + std::to_string(idx) + " failed its hash check (damaged WAD?)"; return false; }
         char name[32];
         snprintf(name, sizeof name, "%08x.app", idx);
+        snprintf(step, sizeof step, "Writing part %d of %d", i + 1, n);
+        progress((float)done / total, step);
         if (!write_file(out / "content" / name, d.data(), d.size())) { err = "cannot write to " + out.string(); return false; }
+        done += enc;
+        progress((float)done / total, step);
         if (i == 1 && content1) *content1 = std::move(d);
         o += align(enc, 64);
     }
@@ -398,15 +420,20 @@ bool disc_unpack(const fs::path& img, const fs::path& out, std::string& err, std
 }
 }  // namespace
 
+// SHA-1 of a buffer as lower-case hex (used by the runtime to check main.dol)
+std::string sha1_hex(const uint8_t* d, size_t n) { uint8_t h[20]; sha1(d, n, h); return hex(h, 20); }
+
 // ---------------------------------------------------------------- entry points
 bool game_setup_from_wad(const std::string& wad_path, const std::string& dlc_path, const std::string& out_dir, std::string& err) {
     Wad w;
+    progress(0.f, "Reading the WAD");
     if (!wad_open(wad_path, w)) { err = wad_path + " is not a WAD file"; return false; }
     fs::path out(out_dir);
     std::vector<uint8_t> c1;
     if (!wad_unpack(w, out, err, &c1)) return false;
     std::vector<uint8_t> dol = (!c1.empty() && c1[0] == 0x11) ? lz11(c1) : c1;
     if (dol.empty()) { err = "could not unpack main.dol"; return false; }
+    progress(1.f, "Writing main.dol");
     if (!write_file(out / "main.dol", dol.data(), dol.size())) { err = "cannot write main.dol"; return false; }
     uint8_t h[20];
     sha1(dol.data(), dol.size(), h);
