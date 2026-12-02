@@ -418,6 +418,7 @@ void switch_cpu_clock_restore() {
 // Writes even at log level Minimal; at Off it returns, and libnx then breaks to the system (crash report).
 // Note: if the faulting thread held the stderr lock, the fprintf here would block (rare: faults come
 // from recompiled code, not from stdio).
+void log_guest_ring();   // runtime.cpp (C++ linkage: declared outside the extern "C" block)
 extern "C" {
 alignas(16) u8 __nx_exception_stack[0x10000];          // the default 1 KiB is too small for fprintf
 u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
@@ -442,7 +443,7 @@ void __libnx_exception_handler(ThreadExceptionDump* ctx) {
         for (int j = i; j < i + 4 && j < 29; j++) fprintf(stderr, "x%-2d %016llx  ", j, (unsigned long long)ctx->cpu_gprs[j].x);
         fprintf(stderr, "\n");
     }
-    extern void log_guest_ring(); log_guest_ring();
+    log_guest_ring();
     switch_quit(3);   // flushes + fsyncs the log, then exits through AM
 }
 }
