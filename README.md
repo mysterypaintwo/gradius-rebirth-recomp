@@ -6,7 +6,7 @@ recompilation** of the game: the Wii's PowerPC executable is translated ahead of
 runtime stands in for the Wii hardware, IOS and the audio DSP. There is no emulator in the loop; the
 translated game code is compiled for the Switch's ARM CPU and drawn with OpenGL.
 
-![First start: the WAD is unpacked with a progress bar](docs/splash.png)
+![Gradius ReBirth title screen running on a Switch](docs/screenshots/title.jpg)
 
 **No game data is included.** You need your own Gradius ReBirth WAD (see [Which WAD](#which-wad)).
 
@@ -35,8 +35,26 @@ Recompiler and runtime changes made for the Switch's CPU (they apply to every pl
 
 ## Screenshots
 
-The loading screen at the top and the menu below are rendered from the same font, logo and layout code
-the `.nro` uses (1280x720, handheld).
+Captured on a Switch (1280x720). The overlay at the top right is the **Frame rate display** setting:
+frames per second, internal resolution and the game thread's CPU load.
+
+| | |
+| --- | --- |
+| ![ReBirthNX on the Switch HOME menu](docs/screenshots/home-menu.jpg) | ![Boot screen on a normal start](docs/screenshots/loading.jpg) |
+| On the HOME menu (through a forwarder; releases ship the `.nro` only) | Boot screen on a normal start |
+| ![In-game settings menu](docs/screenshots/settings-menu.jpg) | ![Title screen](docs/screenshots/title.jpg) |
+| In-game settings menu (+ and - together) | Title screen |
+| ![Gameplay, boss fight](docs/screenshots/gameplay-boss.jpg) | ![Gameplay, later stage](docs/screenshots/gameplay-stage.jpg) |
+| Gameplay at resolution 2x, 60 fps | Gameplay at resolution 2x, 60 fps |
+| ![Game's Screen Adjust menu, HUD1](docs/screenshots/screen-adjust-hud1.jpg) | ![Game's Screen Adjust menu, HUD2](docs/screenshots/screen-adjust-hud2.jpg) |
+| The game's own Screen Adjust: HUD1 moves the score bar | HUD2 moves the power-up bar |
+
+The next two images are not captures: they are rendered from the same font, logo and layout code the
+`.nro` uses. First start, while the WAD is unpacked:
+
+![First start: the WAD is unpacked with a progress bar](docs/splash.png)
+
+The pre-launch settings menu (hold L or ZL while starting; + or B starts the game):
 
 ![Settings menu shown when L or ZL is held at start](docs/boot-menu.png)
 
@@ -87,7 +105,7 @@ Files in `sdmc:/switch/GradiusNX/`:
 | File | What it is |
 | --- | --- |
 | `gradius.ini` | Settings (made on the first start; the menus write it) |
-| `gradius.log` | Log of the last run; include it with bug reports |
+| `gradius.log` | Log of the last run |
 | `nand/` | Saves |
 | `game/` | The game unpacked from your WAD |
 
@@ -109,28 +127,37 @@ Everything is in both menus and in `gradius.ini`.
 
 | Setting | Options | Notes |
 | --- | --- | --- |
-| Resolution | 1x 640x528, 2x, 3x | Internal render resolution |
-| Resolution docked | Same, 1x, 2x, 3x | Used in the dock |
+| Resolution | 1x 640x528, 2x 1280x1056, 3x 1920x1584 | Internal render resolution (handheld, and docked when docked is "Same as handheld") |
+| Resolution docked | Same as handheld, 1x, 2x, 3x | Used in the dock |
 | Aspect ratio | 4:3, 4:3 Wii pixel aspect, 16:9 | Wii pixel aspect shows the 640 pixels at the NTSC 10:11 shape (slightly narrower, as on a CRT TV). 16:9 stretches |
 | Scaling | Fit screen, Integer | Integer scales the game's 480 lines by a whole number: even scanlines, smaller picture |
 | Screen filter | Smooth, Sharp bilinear, Nearest, Scanlines, CRT, Scale2x | Sharp, Nearest and Scale2x are made for resolution 1x |
 | Scanline strength | 15% to 90% | For Scanlines and CRT |
 | Sprite filter | Game default, Sharp, Smooth | Sharp keeps the pixel art crisp at 2x/3x |
-| Anti-aliasing, Mipmaps, Anisotropic | | Only affect 3D models and textures seen at an angle, which this game has few of |
+| Frame rate display | Off, On | Shows fps, resolution and the game's CPU load at the top right |
+| Anti-aliasing | Off, 2x MSAA, 4x MSAA | Edges of 3D models only; sprites are unchanged |
+| Mipmaps | Off (original), On (trilinear) | Only textures drawn smaller than their size |
+| Anisotropic filter | Off, 2x, 4x, 8x, 16x | Only surfaces seen at an angle, which this game has few of |
 | Game speed | Normal to 8x | Fast-forward |
 | CPU boost | Off (1020 MHz), On (1785 MHz) | The clock retail games use in boost mode; more battery |
-| GPU boost | Off, 460 MHz, 768 MHz | Helps 2x/3x in busy scenes; 768 MHz is the docked clock (more heat and battery in handheld). Never lowers the clock |
-| Frame rate display | Off, On | |
+| GPU boost | Off (system), 460 MHz, 768 MHz | Helps 2x/3x in busy scenes; 768 MHz is the docked clock (more heat and battery in handheld). Never lowers the clock |
+| Debug log + shots | Off, On | Applies on the next start: turns on the `[env]` section of `gradius.ini` (frame log, periodic screenshots to `shots/`) |
+| Reset to defaults | | |
+| Close menu | | Also B, or + and - together |
+| Quit game | | Ends the process (see [Status](#status)) |
+
+The menu order matches the table. The pre-launch menu has the same items, with **Start game** in place of
+Close menu; there Left/Right/A change a value and + or B starts the game.
 
 **Suggested:** handheld at resolution 1x with Sharp bilinear or Scanlines; docked at 2x or 3x. With these the
-game runs at 60 fps; at 2x/3x in handheld the busiest scenes can drop frames (the GPU is the limit there,
-which GPU boost addresses).
+game runs at 60 fps; at 2x/3x in handheld the busiest scenes can drop frames (both the CPU and the GPU are
+near their limit there; GPU boost has not been tested in those scenes yet).
 
 ## Status
 
 - Plays through the menus and stages on hardware at 60 fps at resolution 1x in the tested stages. A few
   scenes slow down briefly.
-- Quitting (menu or HOME) ends the process, so you return to the HOME menu rather than the homebrew menu.
+- Quitting (Quit game in the menu, or closing the software from the HOME menu) ends the process, so you return to the HOME menu rather than the homebrew menu.
   One report of a system error message after quitting; the Switch recovered on its own.
 - The game's online ranking needs network services that aren't emulated.
 - `wide_view` in `gradius.ini` (a widescreen hack: more playfield at the sides) is experimental and not in the menus.

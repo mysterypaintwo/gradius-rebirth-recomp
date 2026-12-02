@@ -26,7 +26,7 @@ Controls (Pro Controller, Joy-Con pair or handheld = Wii Classic Controller)
 
 Files (in sdmc:/switch/GradiusNX/)
   gradius.ini   settings (created on the first start; also editable in the settings menu)
-  gradius.log   log of the last run - include it with bug reports
+  gradius.log   log of the last run
   nand/         saves
   game/         the unpacked game (made from your WAD)
 
