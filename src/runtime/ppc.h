@@ -20,7 +20,17 @@ struct Ctx {
 
 // Guest address == offset from MEM. Horizon can't map at a fixed address, so the base is
 // chosen at startup (switch_sys.cpp: 0x80000000..0x94010000 of a reservation).
+#ifdef GEN_CONST_BASE
+// Generated code (gen/*.cpp, see CMakeLists.txt) sees the base as const. Every guest store goes
+// through uint8_t* (aliases everything), so with a plain global GCC reloads g_mem_base after each
+// store; const lets it keep the base in a register (measured: -3..4% instructions, -15..19% loads).
+// Not strictly valid C++ (the definition in switch_sys.cpp is not const): it is only correct because
+// the base is written once, before any generated code runs, and because there is no LTO. Never build
+// with -flto while this is on.
+extern uint8_t* const g_mem_base;
+#else
 extern uint8_t* g_mem_base;
+#endif
 #define MEM g_mem_base
 
 // ---------------- memory ----------------

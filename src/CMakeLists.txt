@@ -8,6 +8,8 @@ file(GLOB GEN_SRC gen/*.cpp)
 file(GLOB RT_SRC runtime/*.cpp)
 add_executable(gradius ${RT_SRC} ${GEN_SRC})
 target_include_directories(gradius PRIVATE runtime gen)
+# generated code reads the guest memory base as a constant (see runtime/ppc.h, GEN_CONST_BASE)
+set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_DEFINITIONS GEN_CONST_BASE)
 if(NINTENDO_SWITCH OR CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
   # Nintendo Switch homebrew (.nro): devkitA64 + libnx, mesa (EGL/OpenGL) and SDL2 (audio) from portlibs.
   #   cmake -S . -B build-nx -G Ninja -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
