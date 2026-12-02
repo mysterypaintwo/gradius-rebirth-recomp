@@ -879,6 +879,12 @@ static void efb_copy_impl(uint32_t val) {
                 fprintf(g_log, "[perf] %.1f fps | VI %.1f/s (want 59.9) | audio %.0f/s (want 333) | GX thread busy %.0f%%, copies %.0f%% of time | %.0f draws -> %.0f GL calls per frame\n",
                         (g_frame - f0) / sec, (g_vi_count - vi0) / sec, (g_ax_frames - ax0) / sec, (double)(g_gx_busy_ns.load() - gb0) / 1e7 / sec, g_ns_copy / 1e7 / sec,
                         (double)g_draw_calls_in / std::max<uint64_t>(1, g_frame - f0), (double)g_batches / std::max<uint64_t>(1, g_frame - f0));
+                { extern uint64_t g_tick_count, g_tick_hist[4];
+                  static uint64_t tc0 = 0, th0[4] = {0, 0, 0, 0};
+                  uint64_t th[4]; for (int i = 0; i < 4; i++) { th[i] = g_tick_hist[i] - th0[i]; th0[i] = g_tick_hist[i]; }
+                  fprintf(g_log, "[tick] game %.1f/s | VIs per tick: 0:%llu 1:%llu 2:%llu 3+:%llu\n", (g_tick_count - tc0) / sec,
+                          (unsigned long long)th[0], (unsigned long long)th[1], (unsigned long long)th[2], (unsigned long long)th[3]);
+                  tc0 = g_tick_count; }
                 { extern uint64_t g_es_ns, g_es_bytes, g_nand_ns;
                   fprintf(g_log, "[perf] new shaders %llu (%.0f ms) | game data read %.1f MB (%.0f ms) | save I/O %.0f ms | %zu shaders total\n",
                           (unsigned long long)g_n_shader, g_ns_shader / 1e6, g_es_bytes / 1048576.0, g_es_ns / 1e6, g_nand_ns / 1e6, g_progs.size());
