@@ -420,7 +420,18 @@ void switch_quit(int rc) {
     fsync(fileno(stderr));   // push the log to the SD card before the process is torn down
     // Emulation threads block on condition variables forever and can't be joined, and an
     // NRO that returns to hbloader with live threads crashes; end the whole process instead.
-    svcExitProcess();
+    // Ending it with svcExitProcess alone (without telling AM) shows "The software was closed
+    // because an error occurred", so ask AM to end us first, like libnx's _appletExitProcess:
+    // ISelfController::Exit (cmd 0) for applications, ILibraryAppletSelfAccessor::
+    // ExitProcessAndReturn (cmd 10) for applets (album launch), then sleep until AM kills us.
+    AppletType t = appletGetAppletType();
+    Result r = (Result)-1;
+    if (t == AppletType_Application || t == AppletType_SystemApplication)
+        r = serviceDispatch(appletGetServiceSession_SelfController(), 0);
+    else if (t == AppletType_LibraryApplet)
+        r = serviceDispatch(appletGetServiceSession_LibraryAppletSelfAccessor(), 10);
+    if (R_SUCCEEDED(r)) for (;;) svcSleepThread(INT64_MAX);
+    svcExitProcess();   // AM refused / other applet type: old behaviour
     __builtin_unreachable();
 }
 
