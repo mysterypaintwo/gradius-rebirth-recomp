@@ -183,6 +183,24 @@ python3 tools/prepare_wad.py <your WAD> game          # needs: pip install libWi
 cd src && python3 recomp.py ../game/main.dol symbols.txt gen 300
 ```
 
+### Nintendo Switch 2
+
+The `ounce` branch additionally builds for Switch 2 with libounce/OunceVK (Mesa Zink over Vulkan). The
+same recompiled game and runtime are used; the platform layer presents 1920x1080 through EGL and keeps the
+single-context presentation path.
+
+```sh
+source /opt/devkitpro/switch2vars.sh
+cmake -S src -B src/build-nx2 -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/libounce/cmake/Switch2.cmake \
+      -DCMAKE_BUILD_TYPE=Release
+cmake --build src/build-nx2 --parallel
+```
+
+Output: `src/build-nx2/gradius.nro` (the `OUN0` record makes it a libounce program). Copy it to
+`sdmc:/switch/gradius/`, put your own `.wad` next to it, and launch it from the homebrew menu. See
+[SWITCH2.md](SWITCH2.md) for the technical differences from the Switch 1 port.
+
 Technical notes on the Switch port are in [SWITCH.md](SWITCH.md). The Windows build from the original project
 still works (`.github/workflows/build-windows.yml`, `src/mingw.cmake`).
 
