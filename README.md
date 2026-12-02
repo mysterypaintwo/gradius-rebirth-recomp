@@ -1,10 +1,10 @@
-# ReBirthNX - Gradius ReBirth for Nintendo Switch (native recompilation)
+# ReBirthNX - Gradius ReBirth for Nintendo Switch and Switch 2 (native recompilation)
 
-ReBirthNX runs **Gradius ReBirth** (WiiWare) natively on a Nintendo Switch as a homebrew `.nro`. It is a
-fork of [darkuni/gradius-rebirth-recomp](https://github.com/darkuni/gradius-rebirth-recomp), a **static
-recompilation** of the game: the Wii's PowerPC executable is translated ahead of time into C++, and a small
-runtime stands in for the Wii hardware, IOS and the audio DSP. There is no emulator in the loop; the
-translated game code is compiled for the Switch's ARM CPU and drawn with OpenGL.
+ReBirthNX runs **Gradius ReBirth** (WiiWare) natively on a Nintendo Switch or Switch 2 as a homebrew `.nro`.
+It is a fork of [darkuni/gradius-rebirth-recomp](https://github.com/darkuni/gradius-rebirth-recomp), a
+**static recompilation** of the game: the Wii's PowerPC executable is translated ahead of time into C++, and
+a small runtime stands in for the Wii hardware, IOS and the audio DSP. There is no emulator in the loop; the
+translated game code is compiled for the console's ARM CPU and drawn with OpenGL.
 
 ![Gradius ReBirth title screen running on a Switch](docs/screenshots/title.jpg)
 
@@ -18,7 +18,7 @@ runtime and adds a **Nintendo Switch port**, plus work aimed at the Switch's har
 
 | Area | Original (Windows) | This fork (Switch) |
 | --- | --- | --- |
-| Platform | Windows exe, SDL2 window | Switch `.nro` (libnx, mesa EGL/OpenGL 3.3, SDL2 audio), handheld and docked |
+| Platform | Windows exe, SDL2 window | Switch `.nro` (libnx, mesa EGL/OpenGL 3.3, SDL2 audio) and Switch 2 `.nro` (libounce, OunceVK/Zink), handheld and docked |
 | Release | Windows zip | `.nro` zip built by GitHub Actions on every `v*` tag |
 | First start | Unpacks the WAD (console text) | Boot screen with the ReBirthNX logo, word-wrapped status and a **progress bar** while the WAD is unpacked |
 | Settings | In-game menu (F1) | In-game menu (**+ and - together**) and a **pre-launch menu** (hold L/ZL while starting), both on the Switch screen |
@@ -70,7 +70,8 @@ all from the recompiled code:
 
 ## What you need
 
-- A Nintendo Switch that runs homebrew (custom firmware with the homebrew menu).
+- A Nintendo Switch that runs homebrew (custom firmware with the homebrew menu), or a Switch 2 with a
+  homebrew launcher that loads libounce programs (the `ounce` build).
 - Your own **Gradius ReBirth** WAD, as described below.
 - About 70 MB free on the SD card (the WAD plus the unpacked `game` folder).
 
@@ -221,7 +222,7 @@ still works (`.github/workflows/build-windows.yml`, `src/mingw.cmake`).
   [darkuni/gradius-rebirth-recomp](https://github.com/darkuni/gradius-rebirth-recomp). This fork is built on all of it.
 - **SodaSoba1**: the Nintendo Switch port and the ReBirthNX artwork (logo, icon, menu header).
 - [devkitPro](https://devkitpro.org), [libnx and switchbrew](https://switchbrew.org), mesa and SDL2 for the
-  Switch toolchain and libraries.
+  Switch toolchain and libraries; [libounce and OunceVK](https://github.com/ouncebrew) for the Switch 2 build.
 - The [Dolphin](https://dolphin-emu.org) project for the replacement Wii system fonts, and DejaVu for the menu font
   (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
