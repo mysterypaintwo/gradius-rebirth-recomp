@@ -4,8 +4,8 @@
 
 // Settings from gradius.ini next to the .nro.
 struct Config {
-    int resolution_scale = 2;          // internal render resolution = 640x528 * scale
-    int docked_resolution_scale = 0;   // used while docked; 0 = same as resolution_scale (handheld)
+    int resolution_scale = 1;          // internal render resolution = 640x528 * scale (handheld: 1x holds 60 fps)
+    int docked_resolution_scale = 2;   // used while docked; 0 = same as resolution_scale (handheld). 2x = 1056 lines ~ 1080p
     bool vsync = true;
     bool widescreen = false;           // present at 16:9 (stretched unless wide_view is set)
     int wide_view = 0;                 // with widescreen: 0 = stretch (game told 16:9), 1 = widen 3D (perspective) draws,

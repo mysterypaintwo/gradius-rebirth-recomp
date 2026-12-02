@@ -41,5 +41,8 @@ paths differ. The PC (Windows / Linux) code paths were removed from this fork. U
 - `debug = 1` (screenshots every 120 frames, frame log) costs a lot of speed: keep it at 0 for play.
 
 ## Exit
-Quitting ends the process with `svcExitProcess` (emulation threads block on condition variables and can't be
-joined; returning to hbloader with them alive crashed), so the console returns to the HOME menu.
+Quitting ends the process (emulation threads block on condition variables and can't be joined; returning to
+hbloader with them alive crashed), so the console returns to the HOME menu. `switch_quit` first asks AM to end
+the process (`ISelfController::Exit`, or `ExitProcessAndReturn` when started as an applet) and sleeps until it
+does, like libnx's own exit path; `svcExitProcess` is only the fallback. Ending the process without telling AM
+showed "The software was closed because an error occurred".

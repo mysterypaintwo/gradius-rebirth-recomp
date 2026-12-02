@@ -127,8 +127,8 @@ Everything is in both menus and in `gradius.ini`.
 
 | Setting | Options | Notes |
 | --- | --- | --- |
-| Resolution | 1x 640x528, 2x 1280x1056, 3x 1920x1584 | Internal render resolution (handheld, and docked when docked is "Same as handheld") |
-| Resolution docked | Same as handheld, 1x, 2x, 3x | Used in the dock |
+| Resolution | 1x 640x528, 2x 1280x1056, 3x 1920x1584 | Internal render resolution (handheld, and docked when docked is "Same as handheld"). Default 1x |
+| Resolution docked | Same as handheld, 1x, 2x, 3x | Used in the dock. Default 2x |
 | Aspect ratio | 4:3, 4:3 Wii pixel aspect, 16:9 | Wii pixel aspect shows the 640 pixels at the NTSC 10:11 shape (slightly narrower, as on a CRT TV). 16:9 stretches |
 | Scaling | Fit screen, Integer | Integer scales the game's 480 lines by a whole number: even scanlines, smaller picture |
 | Screen filter | Smooth, Sharp bilinear, Nearest, Scanlines, CRT, Scale2x | Sharp, Nearest and Scale2x are made for resolution 1x |
@@ -142,6 +142,7 @@ Everything is in both menus and in `gradius.ini`.
 | CPU boost | Off (1020 MHz), On (1785 MHz) | The clock retail games use in boost mode; more battery |
 | GPU boost | Off (system), 460 MHz, 768 MHz | Helps 2x/3x in busy scenes; 768 MHz is the docked clock (more heat and battery in handheld). Never lowers the clock |
 | Debug log + shots | Off, On | Applies on the next start: turns on the `[env]` section of `gradius.ini` (frame log, periodic screenshots to `shots/`) |
+| Log file | Off, Minimal, Full | `gradius.log` next to the .nro. Minimal: errors, exit code and crash dumps only. Bug reports need Full (the default). Applies on the next start |
 | Reset to defaults | | |
 | Close menu | | Also B, or + and - together |
 | Quit game | | Ends the process (see [Status](#status)) |
