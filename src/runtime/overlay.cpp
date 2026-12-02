@@ -2,8 +2,8 @@
 // Open/close: F1 or Esc on the keyboard, Start+Back together on a controller.
 // UI state is changed on the emulation thread (input); drawing happens on the
 // presentation thread after the game frame is blitted.
-#if defined(_WIN32) || defined(USE_SDL) || defined(__SWITCH__)
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(USE_SDL) || defined(__SWITCH__) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__SWITCH__) || defined(__APPLE__)
 #include "game.h"
 #include "glad.h"
 #else

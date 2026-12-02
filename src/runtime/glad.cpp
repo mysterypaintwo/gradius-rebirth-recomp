@@ -1,4 +1,4 @@
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || defined(__APPLE__)
 #include "glad.h"
 #include <cstdio>
 #define GL_DEFINE(t, n) t p_##n = nullptr;

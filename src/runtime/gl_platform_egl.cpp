@@ -1,6 +1,6 @@
 // Headless OpenGL 3.3 core context via EGL (Linux). Used for automated runs
 // and screenshots; the Windows build uses SDL2 instead (gl_platform_sdl.cpp).
-#if !defined(_WIN32) && !defined(USE_SDL) && !defined(__SWITCH__)
+#if !defined(_WIN32) && !defined(USE_SDL) && !defined(__SWITCH__) && !defined(__APPLE__)
 #define GL_GLEXT_PROTOTYPES
 #include <EGL/egl.h>
 #include <EGL/eglext.h>

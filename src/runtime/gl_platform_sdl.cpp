@@ -1,7 +1,9 @@
-// Windowed platform layer (Windows, or Linux with -DUSE_SDL): SDL2 window with an
-// OpenGL 3.3 core context, audio output and keyboard/gamepad input.
-#if defined(_WIN32) || defined(USE_SDL)
-#ifdef _WIN32
+// Windowed platform layer (Windows, macOS, or Linux with -DUSE_SDL): SDL2 window
+// with an OpenGL core context, audio output and keyboard/gamepad input. macOS
+// creates the window on the main thread (see macos_sys.cpp); the presenter runs
+// on its own thread and the renderer context follows the guest thread.
+#if defined(_WIN32) || defined(USE_SDL) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__)
 #include "game.h"
 #include "glad.h"
 #else
@@ -54,8 +56,17 @@ static bool ui_create() {
     }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#if defined(__APPLE__)
+    // macOS has no 3.3 profile: a core context is either 3.2 or 4.1. Apple's
+    // implementation runs on Metal, and the #version 330 shaders compile on 4.1.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#endif
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
     int scale = g_cfg.window_scale;
     int ww = (g_cfg.widescreen ? 854 : 640) * scale, wh = 480 * scale;
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
@@ -69,7 +80,7 @@ static bool ui_create() {
     g_glc = SDL_GL_CreateContext(g_win);                      // renderer (shares textures/syncs)
     if (!g_glc) { fprintf(stderr, "[sdl] GL context failed: %s\n", SDL_GetError()); return false; }
     SDL_GL_MakeCurrent(g_win, g_glc);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (!gl_load(SDL_GL_GetProcAddress)) return false;
 #endif
     SDL_GL_SetSwapInterval(0);
@@ -88,10 +99,16 @@ static bool ui_create() {
     return true;
 }
 static bool ui_poll();
-static void ui_thread() {
-    if (!ui_create()) { g_ui_state = -1; return; }
+// Bring up SDL/window/presenter on the calling thread. On Windows/Linux this is
+// the dedicated UI thread; on macOS it is the Cocoa main thread.
+static bool ui_start() {
+    if (!ui_create()) { g_ui_state = -1; return false; }
     std::thread(present_thread).detach();
     g_ui_state = 1;
+    return true;
+}
+static void ui_thread() {
+    if (!ui_start()) return;
     for (;;) {
         Uint64 t0 = SDL_GetTicks64();
         ui_poll();
@@ -103,13 +120,31 @@ static void ui_thread() {
 }
 
 bool gl_platform_init(int w, int h) {
+#if defined(__APPLE__)
+    // macos_sys.cpp already created everything on the main thread.
+    while (g_ui_state.load() == 0) SDL_Delay(1);
+#else
     std::thread(ui_thread).detach();
     while (g_ui_state.load() == 0) SDL_Delay(1);
+#endif
     if (g_ui_state.load() < 0) return false;
     gl_platform_make_current();
     (void)w; (void)h;
     return true;
 }
+
+#if defined(__APPLE__)
+bool gl_platform_main_init() {
+    return ui_start();
+}
+void gl_platform_main_pump() {
+    Uint64 t0 = SDL_GetTicks64();
+    ui_poll();
+    Uint64 dt = SDL_GetTicks64() - t0;
+    g_ui_polls++;
+    if (dt > 500) fprintf(stderr, "[ui] event pump took %llu ms\n", (unsigned long long)dt);
+}
+#endif
 
 void gl_platform_release() {
     if (!t_current) return;

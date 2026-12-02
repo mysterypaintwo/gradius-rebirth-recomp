@@ -25,6 +25,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
+#if defined(__APPLE__)
+#include "macos_sys.h"
+#include <mach-o/dyld.h>
+#endif
 
 static void dump_mmio_summary();
 static void dump_ring();
@@ -53,8 +57,16 @@ static void reserve_guest() {
         exit(1);
     }
 #else
-    void* p = mmap(MEM, 0x100000000ull, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
-    if (p != MEM) { fprintf(stderr, "cannot reserve 4 GiB at %llx\n", GUEST_BASE); exit(1); }
+    void* p = mmap(MEM, 0x100000000ull, PROT_NONE,
+#ifdef __APPLE__
+                   // macOS has no MAP_FIXED_NOREPLACE. The address is far outside
+                   // anything dyld/malloc uses, and MAP_FIXED verifies we got it.
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+#else
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
+#endif
+                   -1, 0);
+    if (p != MEM) { fprintf(stderr, "cannot reserve 4 GiB at %llx\n", (unsigned long long)GUEST_BASE); exit(1); }
 #endif
     map_rw(0x80000000u, 0x01800000u);   // MEM1 24 MiB
     map_rw(0x90000000u, 0x04000000u);   // MEM2 64 MiB
@@ -349,7 +361,7 @@ void trace_call(uint32_t a) {
     }
 }
 
-#if !defined(_WIN32) && !defined(__SWITCH__)
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
 static void prof_dump();
 #endif
 static void on_signal(int sig) {
@@ -360,7 +372,7 @@ static void on_signal(int sig) {
     dump_ring();
     switch_quit(3);
 #endif
-#if !defined(_WIN32) && !defined(__SWITCH__)
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
     if (getenv("PROFILE")) prof_dump();
 #endif
     fprintf(LOG, "\n*** signal %d\n", sig);
@@ -373,6 +385,7 @@ static void on_signal(int sig) {
 }
 #if !defined(_WIN32) && !defined(__SWITCH__)
 #include <execinfo.h>
+#if !defined(__APPLE__)
 #include <sys/time.h>
 #include <ucontext.h>
 // PROFILE=file: sample the program counter 1000x/s (all threads), write raw addresses on exit
@@ -400,6 +413,7 @@ static void prof_start() {
     setitimer(ITIMER_PROF, &tv, nullptr);
     atexit(prof_dump);
 }
+#endif  // !__APPLE__
 static void on_segv(int sig, siginfo_t* si, void*) {
     uintptr_t fa = (uintptr_t)si->si_addr;
     if (fa >= (uintptr_t)MEM && fa < (uintptr_t)MEM + 0x100000000ull)
@@ -434,6 +448,8 @@ static std::string exe_path(const char* argv0) {
 #elif defined(__SWITCH__)
     if (argv0 && *argv0) return argv0;          // sdmc:/switch/gradius/gradius.nro from hbmenu
     return "sdmc:/switch/gradius/gradius.nro";
+#elif defined(__APPLE__)
+    return macos_exe_dir(argv0) + GAME_EXE;
 #else
     char buf[4096];
     ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
@@ -454,6 +470,10 @@ static int app_main(int argc, char** argv) {
     // main.dol, tmd.bin, ticket.bin and content/<index>.app (see tools/prepare_wad.py)
     std::string exe = exe_path(argv[0]);
     std::string exedir = exe.substr(0, exe.find_last_of("/\\") + 1);
+    std::string datadir = exedir;
+#if defined(__APPLE__)
+    datadir = macos_data_dir();   // writable data stays outside the .app bundle
+#endif
 #ifdef __SWITCH__
     {   // stderr (and the log) to gradius.log next to the .nro
         std::string lp = exedir + GAME_EXE ".log";
@@ -461,40 +481,70 @@ static int app_main(int argc, char** argv) {
         g_log = stderr;
         if (argc < 2) switch_status("Loading...");
     }
+#elif defined(__APPLE__)
+    {   // Finder launches have no usable stderr; keep a log next to the data
+        std::string lp = datadir + GAME_EXE ".log";
+        FILE* lf = fopen(lp.c_str(), "w");
+        if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
+    }
+#endif
+    std::vector<std::string> search_dirs;
+    auto add_search = [&](const std::string& d) {
+        if (d.empty()) return;
+        for (auto& x : search_dirs) if (x == d) return;
+        search_dirs.push_back(d);
+    };
+    add_search(exedir);
+    add_search(datadir);
+#ifdef __APPLE__
+    add_search(exedir + "../Resources/");   // Gradius ReBirth.app/Contents/Resources
+    add_search(exedir + "../../../");       // next to Gradius ReBirth.app
 #endif
     std::string rootstr;
     if (argc > 1) rootstr = argv[1];
     else {
         const char* cands[] = {"game", "../game", "../../game", "../../../game"};
-        rootstr = exedir + "game";
         bool found = false;
-        for (const std::string& base : {exedir, std::string()}) {
+        for (const std::string& base : search_dirs) {
             for (const char* cnd : cands) {
                 std::string t = base + cnd + "/tmd.bin";
                 if (FILE* f = fopen(t.c_str(), "rb")) { fclose(f); rootstr = base + cnd; found = true; break; }
             }
             if (found) break;
         }
+        if (!found) {   // last resort: the current working directory
+            for (const char* cnd : cands) {
+                std::string t = std::string(cnd) + "/tmd.bin";
+                if (FILE* f = fopen(t.c_str(), "rb")) { fclose(f); rootstr = cnd; found = true; break; }
+            }
+        }
         if (!found) {
-            // first start: make the game folder from the player's own WAD / disc image next to the exe
+            // first start: make the game folder from the player's own WAD / disc image
             std::string err, used;
 #ifdef __SWITCH__
             switch_status("First start: unpacking your WAD.\nThis only happens once and takes about a minute.");
 #endif
-            int r = game_setup_auto(exedir, exedir + "game", GAME_SETUP_DISC != 0, err, used);
-            if (r > 0) { rootstr = exedir + "game"; fprintf(stderr, "[setup] done\n"); }
+            int r = 0;
+            for (const std::string& base : search_dirs) {
+                r = game_setup_auto(base, datadir + "game", GAME_SETUP_DISC != 0, err, used);
+                if (r != 0) break;
+            }
+            if (r > 0) { rootstr = datadir + "game"; fprintf(stderr, "[setup] done\n"); }
             else {
                 std::string msg = r < 0 ? "Could not set up the game from " + used + ":\n" + err
 #ifdef __SWITCH__
                     : std::string("Game files not found.\n\nCopy your own " GAME_SETUP_WHAT " to\n" + exedir +
                                   "\n(the folder with " GAME_EXE ".nro) and start ReBirthNX again.\nIt is unpacked once, on the first start.");
+#elif defined(__APPLE__)
+                    : std::string("Game files not found.\n\nCopy your own " GAME_SETUP_WHAT " to\n" + datadir +
+                                  "\nor next to the Gradius ReBirth app and start it again.\nIt is unpacked once, on the first start.");
 #else
                     : std::string("Game files not found.\n\nPut your own " GAME_SETUP_WHAT " in the same folder as " GAME_EXE
                                   ".exe and start it again: the game folder is made from it on the first start.\n\n"
                                   "(Or start it as: " GAME_EXE ".exe <path to game folder>)");
 #endif
                 fprintf(stderr, "%s\n", msg.c_str());
-#ifdef _WIN32
+#if defined(_WIN32)
                 MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
 #elif defined(__SWITCH__)
                 switch_error(msg.c_str());
@@ -528,7 +578,7 @@ static int app_main(int argc, char** argv) {
     });
 #endif
     T0 = std::chrono::steady_clock::now();
-    config_load(exe.c_str());
+    config_load((datadir + GAME_INI).c_str());
 #ifdef __SWITCH__
     switch_boot_menu();
 #endif
@@ -544,7 +594,7 @@ static int app_main(int argc, char** argv) {
     low_mem();
     extern void nand_init(const char*); nand_init(root);
     signal(SIGABRT, on_signal);
-#if !defined(_WIN32) && !defined(__SWITCH__)
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
     signal(SIGALRM, on_signal);
     alarm(getenv("TIMEOUT") ? atoi(getenv("TIMEOUT")) : 15);
 #endif
@@ -553,7 +603,7 @@ static int app_main(int argc, char** argv) {
     sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr);
 #endif
     atexit(dump_mmio);
-#if !defined(_WIN32) && !defined(__SWITCH__)
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
     prof_start();
 #endif
     static Ctx ctx;
@@ -579,6 +629,8 @@ int main(int argc, char** argv) {
     // threads still run in the unloaded .nro -> Instruction Abort; end the process instead
     std::atexit([] { switch_quit(-1); });
     return switch_run_main(app_main, argc, argv);   // 4 MiB stack: recompiled calls nest on the host stack
+#elif defined(__APPLE__)
+    return macos_run_main(app_main, argc, argv);    // Cocoa main thread + 16 MiB guest stack
 #else
     return app_main(argc, argv);
 #endif
