@@ -267,9 +267,30 @@ static const FnEntry* containing(uint32_t a) {
     }
     return lo ? &FN_TABLE[lo - 1] : nullptr;
 }
-GuestFn lookup(uint32_t t) { auto e = find_fn(t); return e ? e->fn : nullptr; }
+// Indirect calls (bctrl: ~3,400 sites) index a dense table, one slot per 4 bytes from the first to
+// the last function (~570k slots, ~4.4 MiB), instead of binary-searching FN_TABLE (~13 probes).
+// Filled once before the game starts; until then (and for odd targets) the binary search is used.
+static GuestFn* g_fn_dense = nullptr;
+static uint32_t g_fn_lo = 0, g_fn_n = 0;
+static void fn_index_init() {
+    if (!FN_COUNT) return;
+    uint32_t lo = FN_TABLE[0].addr, n = ((FN_TABLE[FN_COUNT - 1].addr - lo) >> 2) + 1;
+    GuestFn* t = (GuestFn*)calloc(n, sizeof(GuestFn));
+    if (!t) { fprintf(LOG, "[dispatch] no memory for the call index (%u slots); using binary search\n", n); return; }
+    for (unsigned i = 0; i < FN_COUNT; i++) t[(FN_TABLE[i].addr - lo) >> 2] = FN_TABLE[i].fn;
+    g_fn_dense = t; g_fn_lo = lo; g_fn_n = n;
+}
+static inline GuestFn fast_fn(uint32_t t) {
+    uint32_t i = (t - g_fn_lo) >> 2;
+    return (i < g_fn_n && !(t & 3)) ? g_fn_dense[i] : nullptr;
+}
+GuestFn lookup(uint32_t t) {
+    if (GuestFn f = fast_fn(t)) return f;
+    auto e = find_fn(t); return e ? e->fn : nullptr;
+}
 
 void dispatch(Ctx* c, uint32_t t) {
+    if (GuestFn f = fast_fn(t)) { f(c); return; }
     auto e = find_fn(t);
     if (!e) {
         auto k = containing(t);
@@ -416,6 +437,7 @@ static int app_main(int argc, char** argv) {
     static Ctx ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.msr = 0x00002032;
+    fn_index_init();
     threads_init_main(&ctx);
     extern void devices_start(); devices_start();
     fprintf(LOG, "entry %08X\n", entry);
