@@ -242,10 +242,22 @@ static void update_input() {
 
 static std::atomic<bool> g_vsync_dirty{false};
 
+// Stop without running static destructors: the guest and presenter threads may
+// still hold runtime locks. On macOS that race otherwise aborts in libc++ when
+// the window is closed.
+static void quit_now() {
+    config_save();
+#if defined(__APPLE__)
+    std::_Exit(0);
+#else
+    exit(0);
+#endif
+}
+
 static void apply_action(int a) {
     if (a == OV_FULLSCREEN) SDL_SetWindowFullscreen(g_win, g_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     else if (a == OV_VSYNC) g_vsync_dirty = true;
-    else if (a == OV_QUIT) exit(0);
+    else if (a == OV_QUIT) quit_now();
 }
 
 // Window/input pump (UI thread only).
@@ -253,7 +265,7 @@ bool gl_platform_poll() { return true; }
 static bool ui_poll() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_QUIT) exit(0);
+        if (e.type == SDL_QUIT) quit_now();
         if (e.type == SDL_KEYDOWN) {
             SDL_Keycode k = e.key.keysym.sym;
             if (k == SDLK_F1 || k == SDLK_ESCAPE) {
