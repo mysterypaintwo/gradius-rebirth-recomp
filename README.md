@@ -183,8 +183,8 @@ python3 tools/prepare_wad.py <your WAD> game          # needs: pip install libWi
 cd src && python3 recomp.py ../game/main.dol symbols.txt gen 300
 ```
 
-Technical notes on the Switch port are in [SWITCH.md](SWITCH.md). The Windows build from the original project
-still works (`.github/workflows/build-windows.yml`, `src/mingw.cmake`).
+Technical notes on the Switch port are in [SWITCH.md](SWITCH.md). This fork builds for the Switch only; the
+Windows / Linux build files of the original project were removed (use the upstream repo for a PC build).
 
 | Path | What it is |
 | --- | --- |

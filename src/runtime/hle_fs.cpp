@@ -47,11 +47,7 @@ static void recover_renames(const fs::path& root) {
 
 void nand_init(const char* root) {
     // saves live in a "nand" folder next to the game data folder
-#ifdef __SWITCH__
     fs::path r = fs::path(root);     // "sdmc:/..." isn't absolute to std::filesystem: absolute() would prepend the cwd
-#else
-    fs::path r = fs::absolute(fs::path(root));
-#endif
     if (r.filename().empty()) r = r.parent_path();
     g_nand = r.parent_path() / "nand";
     std::error_code ec;

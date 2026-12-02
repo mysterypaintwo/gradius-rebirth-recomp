@@ -1,10 +1,9 @@
 // Nintendo Switch platform layer (libnx + mesa EGL): OpenGL 3.3 core on the default
 // window (1280x720 handheld, 1920x1080 docked, like official software: switchbrew notes there is
 // no way to read the TV mode, apps pick the size from the operation mode), controller input through the libnx pad API, audio through SDL2.
-// Same structure as gl_platform_sdl.cpp: a presenter thread owns the window surface and
+// A presenter thread owns the window surface and
 // swaps; the renderer context shares objects with it and is made current (surfaceless)
 // by whichever emulation thread does GX work.
-#ifdef __SWITCH__
 #include "glad.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -537,4 +536,3 @@ void present_thread() {
     }
 }
 }  // namespace
-#endif

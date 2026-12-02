@@ -1,4 +1,3 @@
-#ifdef __SWITCH__
 #include <switch.h>
 #include <malloc.h>
 #include <cstdio>
@@ -445,4 +444,3 @@ int switch_run_main(int (*app)(int, char**), int argc, char** argv) {
     while (!s_done.load()) svcSleepThread(50000000LL);
     return s_rc;   // only for early returns (no game files etc.), before any other thread exists
 }
-#endif

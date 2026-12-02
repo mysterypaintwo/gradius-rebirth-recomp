@@ -3,14 +3,8 @@
 //   - TEV stages become generated GLSL fragment shaders (gx_shader.cpp)
 //   - the EFB is a 640x528 FBO; EFB->texture copies are kept as GL textures keyed by
 //     their destination address; EFB->XFB copies are the finished frames.
-#if !defined(_WIN32) && !defined(__SWITCH__)
-#define GL_GLEXT_PROTOTYPES
-#include <GL/gl.h>
-#include <GL/glext.h>
-#else
 #include "glad.h"
 #include <cstddef>
-#endif
 #include "hle.h"
 #include "gx_state.h"
 #include "gx_tex.h"
@@ -860,15 +854,7 @@ static void efb_copy_impl(uint32_t val) {
         }
         {
             static uint64_t t0 = now_ns_r(), f0 = 0;
-#ifdef _WIN32
-            static bool perf = true;   // perf and audio stats go to the log file every 5 s
-#else
-#ifdef __SWITCH__
             static bool perf = true;   // no environment on the Switch: always log perf every 5 s
-#else
-            static bool perf = getenv("PERF") != nullptr;
-#endif
-#endif
             extern uint64_t g_vi_count, g_ax_frames;
             static uint64_t vi0 = 0, ax0 = 0, gb0 = 0;
             extern std::atomic<uint64_t> g_gx_busy_ns;

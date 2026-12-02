@@ -309,11 +309,7 @@ struct Disc {
             if (ciso && (blk >= map.size() || map[blk] < 0)) memset(out, 0, k);
             else {
                 uint64_t pos = ciso ? 0x8000 + (uint64_t)map[blk] * bs + o : o;
-#ifdef _WIN32
-                _fseeki64(f, (long long)pos, SEEK_SET);
-#else
                 fseeko(f, (off_t)pos, SEEK_SET);
-#endif
                 size_t got = fread(out, 1, k, f);
                 if (got < k) memset(out + got, 0, k - got);
             }

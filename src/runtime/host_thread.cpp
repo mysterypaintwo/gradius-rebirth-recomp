@@ -1,5 +1,4 @@
 #include "host_thread.h"
-#ifdef __SWITCH__
 #include <switch.h>
 #include <cstdio>
 
@@ -38,9 +37,3 @@ void host_thread_spawn(std::function<void()> fn, size_t stack_size, int core, bo
         svcExitProcess();
     }
 }
-#else
-#include <thread>
-void host_thread_spawn(std::function<void()> fn, size_t, int, bool) {
-    std::thread(std::move(fn)).detach();
-}
-#endif
