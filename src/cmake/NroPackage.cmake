@@ -13,6 +13,8 @@ endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
   set(_gradius_icon_default "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
+elseif(NX_DEFAULT_ICON)
+  set(_gradius_icon_default "${NX_DEFAULT_ICON}")
 else()
   set(_gradius_icon_default "${DKP}/libnx/default_icon.jpg")
 endif()
