@@ -186,6 +186,22 @@ cd src && python3 recomp.py ../game/main.dol symbols.txt gen 300
 Technical notes on the Switch port are in [SWITCH.md](SWITCH.md). The Windows build from the original project
 still works (`.github/workflows/build-windows.yml`, `src/mingw.cmake`).
 
+### macOS (Apple silicon)
+
+The `macOS` branch builds a native arm64 app that uses a normal SDL2 window and Apple's Metal-backed
+OpenGL 4.1. SDL2 is available from Homebrew (`brew install sdl2`):
+
+```sh
+cmake -S src -B src/build-mac -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build src/build-mac --parallel
+open "src/build-mac/Gradius ReBirth.app"
+```
+
+On the first start, put your own `.wad` in `~/Library/Application Support/Gradius ReBirth/` (or next to the
+app). It is unpacked once into a `game` folder there; the `.app` itself stays read-only. The ini, log, NAND
+and screenshots live in the same Application Support folder. Keyboard controls are the same as on Windows
+(arrows, X/Z/A/S, Enter, F1 or Esc for the settings menu).
+
 | Path | What it is |
 | --- | --- |
 | `src/recomp.py` | Recompiler: `main.dol` + symbols -> `src/gen/*.cpp` |

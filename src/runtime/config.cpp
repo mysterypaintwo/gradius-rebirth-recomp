@@ -70,7 +70,7 @@ void config_load(const char* exe_path) {
     std::string dir = exe_path ? exe_path : "";
     size_t slash = dir.find_last_of("/\\");
     dir = slash == std::string::npos ? "" : dir.substr(0, slash + 1);
-    std::string paths[2] = {GAME_INI, dir + GAME_INI};
+    std::string paths[2] = {dir + GAME_INI, GAME_INI};
     FILE* f = nullptr;
     for (auto& p : paths) if ((f = fopen(p.c_str(), "r"))) { g_ini_path = p; break; }
     bool write_defaults = !f;
