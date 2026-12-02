@@ -25,12 +25,14 @@ struct Config {
     bool swap_ab_xy = false;           // gamepad: swap A<->B and X<->Y (Nintendo-style positions)
     int speed = 1;                     // game speed multiplier 1..8 (fast-forward)
     bool debug_env = false;            // apply the ini's [env] section (debug switches); temporary
+    int log_level = 2;                 // gradius.log: 0 = off, 1 = minimal (errors, exit, crash), 2 = full (perf, audio, NAND, stubs, OSReport)
     bool cpu_boost = false;            // opt-in: CPU at 1785 MHz (the retail boost clock) while the game runs
     int gpu_boost = 0;                 // opt-in GPU clock floor: 0 = system, 1 = 460.8 MHz (top handheld clock), 2 = 768 MHz (docked clock)
     int msaa = 1;                      // Tegra X1: keep the GPU budget for the 2x internal resolution
 };
 extern Config g_cfg;
 void config_load(const char* exe_path);
+void config_log();                     // write the loaded settings to the log (after it is opened)
 void config_save();
 void config_reset();                   // back to the defaults (and saved)
 extern std::atomic<bool> g_docked;     // Switch: TV mode (set by the platform layer); always false elsewhere

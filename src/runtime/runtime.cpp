@@ -21,6 +21,7 @@
 static void dump_mmio_summary();
 static void dump_ring();
 FILE* g_log = stderr;
+int g_log_level = 2;
 #define LOG g_log
 static std::chrono::steady_clock::time_point T0;
 
@@ -284,7 +285,7 @@ std::atomic<int> g_irq_pending{0};
 static std::unordered_map<uint32_t, uint32_t> stub_counts;
 static const FnEntry* find_fn(uint32_t a);
 void stub_log(uint32_t a) {
-    if (++stub_counts[a] <= 2) { auto e = find_fn(a); fprintf(LOG, "[stub] %08X %s\n", a, e ? e->name : "?"); }
+    if (LOG_FULL && ++stub_counts[a] <= 2) { auto e = find_fn(a); fprintf(LOG, "[stub] %08X %s\n", a, e ? e->name : "?"); }
 }
 static std::unordered_map<uint32_t, uint32_t> trace_counts;
 static unsigned long trace_seq = 0;
@@ -350,10 +351,13 @@ static int app_main(int argc, char** argv) {
     // main.dol, tmd.bin, ticket.bin and content/<index>.app (see tools/prepare_wad.py)
     std::string exe = exe_path(argv[0]);
     std::string exedir = exe.substr(0, exe.find_last_of("/\\") + 1);
-    {   // stderr (and the log) to gradius.log next to the .nro
+    config_load(exe.c_str());   // first: log_level decides whether gradius.log is written
+    g_log_level = g_cfg.log_level;
+    {   // stderr (and the log) to gradius.log next to the .nro; with log_level 0 stderr goes nowhere
         std::string lp = exedir + GAME_EXE ".log";
-        if (freopen(lp.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
+        if (g_log_level > 0 && freopen(lp.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
         g_log = stderr;
+        config_log();
         if (argc < 2) switch_status("Loading...");
     }
     std::string rootstr;
@@ -396,7 +400,6 @@ static int app_main(int argc, char** argv) {
         switch_quit(3);
     });
     T0 = std::chrono::steady_clock::now();
-    config_load(exe.c_str());
     switch_boot_menu();
     reserve_guest();
     if (!title_init(root)) {

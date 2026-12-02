@@ -91,6 +91,7 @@ struct NandFile {
     uint32_t pos = 0;
     int mode = 0;
     FILE* fp = nullptr;
+    int64_t size = -1;   // cached file size (-1 = not known yet): seek/filestats no longer flush + fseek
 };
 static std::set<NandFile*> g_open_files;
 
@@ -107,10 +108,11 @@ static void release_streams_under(const fs::path& p) {
     std::string ps = p.string();
     for (NandFile* f : g_open_files) {
         std::string fsn = f->path.string();
-        if (fsn == ps || fsn.compare(0, ps.size() + 1, ps + "/") == 0) nf_release(f);
+        if (fsn == ps || fsn.compare(0, ps.size() + 1, ps + "/") == 0) { nf_release(f); f->size = -1; }
     }
 }
 static int64_t nf_size(NandFile* f) {
+    if (f->size >= 0) return f->size;
     FILE* fp = nf_stream(f);
     if (!fp) return -1;
     fflush(fp);
@@ -118,6 +120,7 @@ static int64_t nf_size(NandFile* f) {
     fseek(fp, 0, SEEK_END);
     long n = ftell(fp);
     fseek(fp, cur, SEEK_SET);
+    f->size = n;
     return n;
 }
 // guest range as one host pointer, when it doesn't cross a memory window
@@ -170,6 +173,13 @@ int32_t nand_write(void* h, uint32_t src, uint32_t len) {
         put = fwrite(buf.data(), 1, len, fp);
     }
     f->pos += (uint32_t)put;
+    if (f->size >= 0 && f->pos > f->size) {
+        // grew: other handles on the same file must see the new size too
+        for (NandFile* o : g_open_files) if (o->path == f->path) o->size = f->pos;
+        f->size = f->pos;
+    } else if (f->size < 0) {
+        for (NandFile* o : g_open_files) if (o->path == f->path) o->size = -1;
+    }
     return (int32_t)put;
 }
 int32_t nand_seek(void* h, int32_t off, int32_t whence) {
@@ -199,7 +209,7 @@ static std::string path_at(uint32_t a, int max = 64) {
 
 int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32_t outlen) {
     std::error_code ec;
-    static bool fslog = getenv("FS_LOG") != nullptr;
+    static bool fslog = LOG_FULL && getenv("FS_LOG") != nullptr;   // FS_LOG: [env] section (debug = 1)
     if (fslog) fprintf(g_log, "[fs] ioctl %X in=%08X/%X out=%08X/%X %s\n", cmd, in, inlen, out, outlen, inlen ? (const char*)(MEM + xl(in)) : "");
     switch (cmd) {
         case 0x02:   // GetStats
@@ -290,7 +300,7 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
 }
 
 int32_t fs_ioctlv(uint32_t cmd, uint32_t nin, uint32_t nio, uint32_t vec) {
-    static bool fslog = getenv("FS_LOG") != nullptr;
+    static bool fslog = LOG_FULL && getenv("FS_LOG") != nullptr;   // FS_LOG: [env] section (debug = 1)
     if (fslog) { fprintf(g_log, "[fs] ioctlv %X nin=%u nio=%u", cmd, nin, nio);
         for (uint32_t k = 0; k < nin + nio; k++) fprintf(g_log, " [%08X/%X]", phys_to_guest(R32(vec + 8 * k)), R32(vec + 8 * k + 4));
         if (nin) fprintf(g_log, " %s", (const char*)(MEM + xl(phys_to_guest(R32(vec))))); fprintf(g_log, "\n"); }

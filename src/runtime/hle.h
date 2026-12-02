@@ -6,6 +6,8 @@
 #include <cstdio>
 
 extern FILE* g_log;
+extern int g_log_level;   // g_cfg.log_level at start-up: 0 off, 1 minimal, 2 full
+#define LOG_FULL (g_log_level >= 2)
 
 // Guest helpers
 std::string guest_str(uint32_t a);

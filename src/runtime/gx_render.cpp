@@ -854,7 +854,7 @@ static void efb_copy_impl(uint32_t val) {
         }
         {
             static uint64_t t0 = now_ns_r(), f0 = 0;
-            static bool perf = true;   // no environment on the Switch: always log perf every 5 s
+            static bool perf = LOG_FULL;   // perf/audio stats to gradius.log every 5 s (log level Full)
             extern uint64_t g_vi_count, g_ax_frames;
             static uint64_t vi0 = 0, ax0 = 0, gb0 = 0;
             extern std::atomic<uint64_t> g_gx_busy_ns;

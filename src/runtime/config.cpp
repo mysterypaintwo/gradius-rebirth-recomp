@@ -41,6 +41,7 @@ static void set(const std::string& k, const std::string& v) {
     else if (k == "speed") { int a = atoi(v.c_str()); g_cfg.speed = a < 1 ? 1 : a > 8 ? 8 : a; }
     else if (k == "smooth_textures") g_cfg.smooth_textures = b();
     else if (k == "debug") g_cfg.debug_env = b();
+    else if (k == "log_level") g_cfg.log_level = std::max(0, std::min(2, atoi(v.c_str())));
     else if (k == "msaa") { int a = atoi(v.c_str()); g_cfg.msaa = a >= 4 ? 4 : a >= 2 ? 2 : 1; }
     else if (k == "cpu_boost") g_cfg.cpu_boost = b();
     else if (k == "gpu_boost") g_cfg.gpu_boost = std::max(0, std::min(2, atoi(v.c_str())));
@@ -82,14 +83,21 @@ void config_load(const char* exe_path) {
             size_t eq = l.find('=');
             std::string k = trim(l.substr(0, eq)), v = trim(l.substr(eq + 1));
             setenv(k.c_str(), v.c_str(), 1);
-            fprintf(stderr, "[config] env %s=%s\n", k.c_str(), v.c_str());
         }
         if (const char* d = getenv("SHOT_DIR")) mkdir(d, 0777);   // screenshots fail silently without it
     }
+    if (write_defaults) config_save();
+}
+
+// config_load runs before gradius.log is opened (log_level decides whether it is); this
+// writes what it loaded once the log exists.
+void config_log() {
+    fprintf(stderr, "[config] %s, log level %d\n", g_ini_path.c_str(), g_cfg.log_level);
+    if (g_cfg.debug_env)
+        for (auto& l : g_env_lines) fprintf(stderr, "[config] env %s\n", l.c_str());
     fprintf(stderr, "[config] resolution x%d, %s, wide view %d, tex filter %d, output filter %d, vsync %d, controls %s\n",
             g_cfg.resolution_scale, g_cfg.widescreen ? "16:9" : "4:3", g_cfg.wide_view, g_cfg.tex_filter, g_cfg.output_filter,
             g_cfg.vsync, g_cfg.controls.c_str());
-    if (write_defaults) config_save();
 }
 
 void config_save() {
@@ -146,10 +154,13 @@ void config_save() {
         "; clock; more heat and battery in handheld). Helps 2x/3x resolution in busy scenes. Never lowers the clock.\n"
         "gpu_boost = %d\n"
         "; Debug (temporary): 1 = apply the [env] section below on the next start (frame log, screenshots)\n"
-        "debug = %d\n",
+        "debug = %d\n"
+        "; gradius.log next to the .nro: 0 = off, 1 = minimal (errors, exit code, crash dump),\n"
+        "; 2 = full (also perf/audio stats every 5 s, NAND, stubs, OSReport). Bug reports need 2. Applies on the next start.\n"
+        "log_level = %d\n",
         g_cfg.resolution_scale, g_cfg.docked_resolution_scale, g_cfg.widescreen, g_cfg.wide_view, g_cfg.tex_filter,
         g_cfg.output_filter, g_cfg.scanline_strength, g_cfg.pixel_aspect, g_cfg.integer_scale, g_cfg.vsync, g_cfg.controls.c_str(),
-        g_cfg.swap_ab_xy, g_cfg.show_perf, g_cfg.anisotropy, g_cfg.smooth_textures, g_cfg.msaa, g_cfg.speed, g_cfg.cpu_boost, g_cfg.gpu_boost, g_cfg.debug_env);
+        g_cfg.swap_ab_xy, g_cfg.show_perf, g_cfg.anisotropy, g_cfg.smooth_textures, g_cfg.msaa, g_cfg.speed, g_cfg.cpu_boost, g_cfg.gpu_boost, g_cfg.debug_env, g_cfg.log_level);
     if (g_cfg.debug_env && g_env_lines.empty()) g_env_lines = {"SHOT_EVERY = 120", "SHOT_DIR = sdmc:/switch/GradiusNX/shots", "FRAMELOG = 1"};
     if (!g_env_lines.empty()) { fprintf(w, "\n[env]\n"); for (auto& e : g_env_lines) fprintf(w, "%s\n", e.c_str()); }
     fflush(w);

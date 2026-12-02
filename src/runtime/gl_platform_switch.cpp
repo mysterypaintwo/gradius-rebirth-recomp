@@ -208,7 +208,8 @@ static void ui_thread() {
         ui_poll();
         g_ui_polls++;
         if (g_ui_polls % 250 == 1) switch_cpu_clock_update();   // about once a second
-        if (g_ui_polls % 500 == 0) {
+        extern int g_log_level;
+        if (g_log_level >= 2 && g_ui_polls % 500 == 0) {   // present stats + log fsync every 2 s (log level Full)
             static unsigned long p0 = 0; static uint64_t sw0 = 0, pr0 = 0;
             unsigned long p = g_presents.load(); uint64_t sw = g_swap_ticks.load(), pr = g_present_ticks.load();
             unsigned long n = p > p0 ? p - p0 : 1;

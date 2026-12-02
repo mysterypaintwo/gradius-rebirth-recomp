@@ -55,6 +55,7 @@ std::string guest_format(Ctx* c, uint32_t fmt, int first_gpr) {
 }
 
 void hle_OSReport(Ctx* c) {
+    if (!LOG_FULL) return;
     std::string s = guest_format(c, c->r[3], 4);
     fprintf(g_log, "[OSReport] %s", s.c_str());
     if (s.empty() || s.back() != '\n') fputc('\n', g_log);
