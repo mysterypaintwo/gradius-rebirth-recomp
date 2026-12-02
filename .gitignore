@@ -23,3 +23,6 @@ __pycache__/
 *.ini
 *.ppm
 .DS_Store
+
+# Local scratch (files waiting to be deleted)
+src/_delete/

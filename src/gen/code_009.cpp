@@ -7788,40 +7788,10 @@ void f_800F7820(Ctx* __restrict c) {
   f_800F6C10(c); return; // 800F7828
 }
 
+void hle_SCGetLanguage(Ctx*);
 // SCGetLanguage
 void f_800F7830(Ctx* __restrict c) {
-  TRACE_CALL(0x800F7830u);
-  int32_t cA, cB; uint32_t uA, uB; (void)cA; (void)cB; (void)uA; (void)uB;
-  {uint32_t ea=c->r[1]+0xFFFFFFF0u; W32S(ea,c->r[1]); c->r[1]=ea;} // 800F7830
-  c->r[0]=c->lr; // 800F7834
-  c->r[4]=0u+0x0000000Bu; // 800F7838
-  W32S(c->r[1]+0x00000014u,c->r[0]); // 800F783C
-  c->r[3]=c->r[1]+0x00000008u; // 800F7840
-  c->lr=0x800F7848u; f_800F6E20(c); // 800F7844
-  cA=(int32_t)c->r[3]; cB=0; cmps(c,0,cA,cB); // 800F7848
-  if (!(cA==cB)) { goto L_800F7874; } // 800F784C
-  c->lr=0x800F7854u; f_800F7D50(c); // 800F7850
-  c->r[0]=(uint32_t)(int32_t)(int8_t)c->r[3]; cr0(c,c->r[0]); // 800F7854
-  if (!crb(c,2)) { goto L_800F7868; } // 800F7858
-  c->r[0]=0u+0x00000000u; // 800F785C
-  W8S(c->r[1]+0x00000008u,c->r[0]); // 800F7860
-  goto L_800F7888; // 800F7864
-L_800F7868:;
-  c->r[0]=0u+0x00000001u; // 800F7868
-  W8S(c->r[1]+0x00000008u,c->r[0]); // 800F786C
-  goto L_800F7888; // 800F7870
-L_800F7874:;
-  c->r[0]=R8S(c->r[1]+0x00000008u); // 800F7874
-  uA=c->r[0]; uB=0x00000009u; cmpu(c,0,uA,uB); // 800F7878
-  if (!(uA>uB)) { goto L_800F7888; } // 800F787C
-  c->r[0]=0u+0x00000001u; // 800F7880
-  W8S(c->r[1]+0x00000008u,c->r[0]); // 800F7884
-L_800F7888:;
-  c->r[0]=R32S(c->r[1]+0x00000014u); // 800F7888
-  c->r[3]=R8S(c->r[1]+0x00000008u); // 800F788C
-  c->lr=c->r[0]; // 800F7890
-  c->r[1]=c->r[1]+0x00000010u; // 800F7894
-  return; // 800F7898
+  hle_SCGetLanguage(c);
 }
 
 // SCGetScreenSaverMode
@@ -8215,48 +8185,10 @@ L_800F7D48:;
   return; // 800F7D4C
 }
 
+void hle_SCGetProductArea(Ctx*);
 // SCGetProductArea
 void f_800F7D50(Ctx* __restrict c) {
-  TRACE_CALL(0x800F7D50u);
-  int32_t cA, cB; uint32_t uA, uB; (void)cA; (void)cB; (void)uA; (void)uB;
-  {uint32_t ea=c->r[1]+0xFFFFFFE0u; W32S(ea,c->r[1]); c->r[1]=ea;} // 800F7D50
-  c->r[0]=c->lr; // 800F7D54
-  c->r[3]=c->r[13]+0xFFFF91F0u; // 800F7D58
-  c->r[5]=0u+0x00000004u; // 800F7D5C
-  W32S(c->r[1]+0x00000024u,c->r[0]); // 800F7D60
-  c->r[4]=c->r[1]+0x00000008u; // 800F7D64
-  W32S(c->r[1]+0x0000001Cu,c->r[31]); // 800F7D68
-  W32S(c->r[1]+0x00000018u,c->r[30]); // 800F7D6C
-  c->r[30]=0u+0x802B0000u; // 800F7D70
-  c->r[30]=c->r[30]+0x00004D78u; // 800F7D74
-  c->lr=0x800F7D7Cu; f_800F7BE0(c); // 800F7D78
-  cA=(int32_t)c->r[3]; cB=0; cmps(c,0,cA,cB); // 800F7D7C
-  if ((cA==cB)) { goto L_800F7DB8; } // 800F7D80
-  goto L_800F7DA8; // 800F7D84
-L_800F7D88:;
-  c->r[3]=c->r[30]+0x00000001u; // 800F7D88
-  c->r[4]=c->r[1]+0x00000008u; // 800F7D8C
-  c->lr=0x800F7D94u; f_80220108(c); // 800F7D90
-  cA=(int32_t)c->r[3]; cB=0; cmps(c,0,cA,cB); // 800F7D94
-  if (!(cA==cB)) { goto L_800F7DA4; } // 800F7D98
-  c->r[3]=c->r[31]|c->r[31]; // 800F7D9C
-  goto L_800F7DBC; // 800F7DA0
-L_800F7DA4:;
-  c->r[30]=c->r[30]+0x00000005u; // 800F7DA4
-L_800F7DA8:;
-  c->r[31]=R8(c->r[30]+0x00000000u); // 800F7DA8
-  c->r[0]=(uint32_t)(int32_t)(int8_t)c->r[31]; // 800F7DAC
-  cA=(int32_t)c->r[0]; cB=-1; cmps(c,0,cA,cB); // 800F7DB0
-  if (!(cA==cB)) { IRQCHK(c); goto L_800F7D88; } // 800F7DB4
-L_800F7DB8:;
-  c->r[3]=0u+0xFFFFFFFFu; // 800F7DB8
-L_800F7DBC:;
-  c->r[0]=R32S(c->r[1]+0x00000024u); // 800F7DBC
-  c->r[31]=R32S(c->r[1]+0x0000001Cu); // 800F7DC0
-  c->r[30]=R32S(c->r[1]+0x00000018u); // 800F7DC4
-  c->lr=c->r[0]; // 800F7DC8
-  c->r[1]=c->r[1]+0x00000020u; // 800F7DCC
-  return; // 800F7DD0
+  hle_SCGetProductArea(c);
 }
 
 // fn_800F7DE0
@@ -8313,48 +8245,10 @@ L_800F7E74:;
   return; // 800F7E84
 }
 
+void hle_SCGetProductGameRegion(Ctx*);
 // SCGetProductGameRegion
 void f_800F7E90(Ctx* __restrict c) {
-  TRACE_CALL(0x800F7E90u);
-  int32_t cA, cB; uint32_t uA, uB; (void)cA; (void)cB; (void)uA; (void)uB;
-  {uint32_t ea=c->r[1]+0xFFFFFFE0u; W32S(ea,c->r[1]); c->r[1]=ea;} // 800F7E90
-  c->r[0]=c->lr; // 800F7E94
-  c->r[3]=c->r[13]+0xFFFF920Cu; // 800F7E98
-  c->r[5]=0u+0x00000003u; // 800F7E9C
-  W32S(c->r[1]+0x00000024u,c->r[0]); // 800F7EA0
-  c->r[4]=c->r[1]+0x00000008u; // 800F7EA4
-  W32S(c->r[1]+0x0000001Cu,c->r[31]); // 800F7EA8
-  W32S(c->r[1]+0x00000018u,c->r[30]); // 800F7EAC
-  c->r[30]=0u+0x802B0000u; // 800F7EB0
-  c->r[30]=c->r[30]+0x00004DC0u; // 800F7EB4
-  c->lr=0x800F7EBCu; f_800F7BE0(c); // 800F7EB8
-  cA=(int32_t)c->r[3]; cB=0; cmps(c,0,cA,cB); // 800F7EBC
-  if ((cA==cB)) { goto L_800F7EF8; } // 800F7EC0
-  goto L_800F7EE8; // 800F7EC4
-L_800F7EC8:;
-  c->r[3]=c->r[30]+0x00000001u; // 800F7EC8
-  c->r[4]=c->r[1]+0x00000008u; // 800F7ECC
-  c->lr=0x800F7ED4u; f_80220108(c); // 800F7ED0
-  cA=(int32_t)c->r[3]; cB=0; cmps(c,0,cA,cB); // 800F7ED4
-  if (!(cA==cB)) { goto L_800F7EE4; } // 800F7ED8
-  c->r[3]=c->r[31]|c->r[31]; // 800F7EDC
-  goto L_800F7EFC; // 800F7EE0
-L_800F7EE4:;
-  c->r[30]=c->r[30]+0x00000004u; // 800F7EE4
-L_800F7EE8:;
-  c->r[31]=R8(c->r[30]+0x00000000u); // 800F7EE8
-  c->r[0]=(uint32_t)(int32_t)(int8_t)c->r[31]; // 800F7EEC
-  cA=(int32_t)c->r[0]; cB=-1; cmps(c,0,cA,cB); // 800F7EF0
-  if (!(cA==cB)) { IRQCHK(c); goto L_800F7EC8; } // 800F7EF4
-L_800F7EF8:;
-  c->r[3]=0u+0xFFFFFFFFu; // 800F7EF8
-L_800F7EFC:;
-  c->r[0]=R32S(c->r[1]+0x00000024u); // 800F7EFC
-  c->r[31]=R32S(c->r[1]+0x0000001Cu); // 800F7F00
-  c->r[30]=R32S(c->r[1]+0x00000018u); // 800F7F04
-  c->lr=c->r[0]; // 800F7F08
-  c->r[1]=c->r[1]+0x00000020u; // 800F7F0C
-  return; // 800F7F10
+  hle_SCGetProductGameRegion(c);
 }
 
 // fn_800F7F14

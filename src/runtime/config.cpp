@@ -44,6 +44,7 @@ static void set(const std::string& k, const std::string& v) {
     else if (k == "log_level") g_cfg.log_level = std::max(0, std::min(2, atoi(v.c_str())));
     else if (k == "msaa") { int a = atoi(v.c_str()); g_cfg.msaa = a >= 4 ? 4 : a >= 2 ? 2 : 1; }
     else if (k == "cpu_boost") g_cfg.cpu_boost = b();
+    else if (k == "language") g_cfg.language = std::max(-1, std::min(9, atoi(v.c_str())));
     else if (k == "gpu_boost") g_cfg.gpu_boost = std::max(0, std::min(2, atoi(v.c_str())));
 }
 
@@ -157,10 +158,14 @@ void config_save() {
         "debug = %d\n"
         "; gradius.log next to the .nro: 0 = off, 1 = minimal (errors, exit code, crash dump),\n"
         "; 2 = full (also perf/audio stats every 5 s, NAND, stubs, OSReport). Bug reports need 2. Applies on the next start.\n"
-        "log_level = %d\n",
+        "log_level = %d\n"
+        "; Console language the game sees: -1 = auto (Japanese for Japanese releases, else English),\n"
+        "; 0 = Japanese, 1 = English, 2 = German, 3 = French, 4 = Spanish, 5 = Italian, 6 = Dutch,\n"
+        "; 7 = Simplified Chinese, 8 = Traditional Chinese, 9 = Korean. Only languages the game has take effect.\n"
+        "language = %d\n",
         g_cfg.resolution_scale, g_cfg.docked_resolution_scale, g_cfg.widescreen, g_cfg.wide_view, g_cfg.tex_filter,
         g_cfg.output_filter, g_cfg.scanline_strength, g_cfg.pixel_aspect, g_cfg.integer_scale, g_cfg.vsync, g_cfg.controls.c_str(),
-        g_cfg.swap_ab_xy, g_cfg.show_perf, g_cfg.anisotropy, g_cfg.smooth_textures, g_cfg.msaa, g_cfg.speed, g_cfg.cpu_boost, g_cfg.gpu_boost, g_cfg.debug_env, g_cfg.log_level);
+        g_cfg.swap_ab_xy, g_cfg.show_perf, g_cfg.anisotropy, g_cfg.smooth_textures, g_cfg.msaa, g_cfg.speed, g_cfg.cpu_boost, g_cfg.gpu_boost, g_cfg.debug_env, g_cfg.log_level, g_cfg.language);
     if (g_cfg.debug_env && g_env_lines.empty()) g_env_lines = {"SHOT_EVERY = 120", "SHOT_DIR = sdmc:/switch/GradiusNX/shots", "FRAMELOG = 1"};
     if (!g_env_lines.empty()) { fprintf(w, "\n[env]\n"); for (auto& e : g_env_lines) fprintf(w, "%s\n", e.c_str()); }
     fflush(w);

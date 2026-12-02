@@ -28,6 +28,7 @@ struct Config {
     int log_level = 2;                 // gradius.log: 0 = off, 1 = minimal (errors, exit, crash), 2 = full (perf, audio, NAND, stubs, OSReport)
     bool cpu_boost = false;            // opt-in: CPU at 1785 MHz (the retail boost clock) while the game runs
     int gpu_boost = 0;                 // opt-in GPU clock floor: 0 = system, 1 = 460.8 MHz (top handheld clock), 2 = 768 MHz (docked clock)
+    int language = -1;                 // SC language: -1 = auto (Japanese for JP titles, else English), 0-9 = SC_LANG_*
     int msaa = 1;                      // Tegra X1: keep the GPU budget for the 2x internal resolution
 };
 extern Config g_cfg;

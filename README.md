@@ -161,6 +161,8 @@ near their limit there; GPU boost has not been tested in those scenes yet).
 - Quitting (Quit game in the menu, or closing the software from the HOME menu) ends the process, so you return to the HOME menu rather than the homebrew menu.
   One report of a system error message after quitting; the Switch recovered on its own.
 - The game's online ranking needs network services that aren't emulated.
+- `language` in `gradius.ini` sets the console language the game sees (-1 = auto from the title's region, 0-9 = Wii
+  language codes); not in the menus. The USA release only has English.
 - `wide_view` in `gradius.ini` (a widescreen hack: more playfield at the sides) is experimental and not in the menus.
 
 ## Building
