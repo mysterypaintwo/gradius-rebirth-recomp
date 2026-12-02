@@ -412,6 +412,41 @@ void switch_cpu_clock_restore() {
 }
 
 // ---------------------------------------------------------------- process
+// ---------------------------------------------------------------- crash handler
+// libnx calls this (on its own stack) for a CPU exception in any thread, e.g. a stray guest access
+// in the unmapped part of the guest reservation. Without it only an Atmosphere crash report was left.
+// Writes even at log level Minimal; at Off it returns, and libnx then breaks to the system (crash report).
+// Note: if the faulting thread held the stderr lock, the fprintf here would block (rare: faults come
+// from recompiled code, not from stdio).
+extern "C" {
+alignas(16) u8 __nx_exception_stack[0x10000];          // the default 1 KiB is too small for fprintf
+u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
+extern char __start__ __attribute__((visibility("hidden")));   // start of our module (switch.ld)
+void __libnx_exception_handler(ThreadExceptionDump* ctx) {
+    extern int g_log_level;
+    static std::atomic<int> entered{0};
+    if (g_log_level <= 0 || entered.fetch_add(1) != 0) return;   // off, or a fault inside this handler
+    const uint64_t mod = (uint64_t)(uintptr_t)&__start__;
+    const uint64_t pc = ctx->pc.x, lr = ctx->lr.x, far = ctx->far.x;
+    const uint64_t mb = (uint64_t)(uintptr_t)g_mem_base;
+    fprintf(stderr, "\n*** CPU exception %X (0x100 instruction abort, 0x101 other/data abort, 0x102/0x103 misaligned PC/SP, 0x104 trap)\n", ctx->error_desc);
+    fprintf(stderr, "*** pc %016llx (module +%llx)  lr %016llx (module +%llx)  sp %016llx  esr %08x\n",
+            (unsigned long long)pc, (unsigned long long)(pc - mod), (unsigned long long)lr, (unsigned long long)(lr - mod),
+            (unsigned long long)ctx->sp.x, ctx->esr);
+    if (mb && far >= mb && far - mb < 0x100000000ull)
+        fprintf(stderr, "*** fault address %016llx = guest %08X\n", (unsigned long long)far, (unsigned)(far - mb));
+    else
+        fprintf(stderr, "*** fault address %016llx\n", (unsigned long long)far);
+    for (int i = 0; i < 29; i += 4) {
+        fprintf(stderr, "    ");
+        for (int j = i; j < i + 4 && j < 29; j++) fprintf(stderr, "x%-2d %016llx  ", j, (unsigned long long)ctx->cpu_gprs[j].x);
+        fprintf(stderr, "\n");
+    }
+    extern void log_guest_ring(); log_guest_ring();
+    switch_quit(3);   // flushes + fsyncs the log, then exits through AM
+}
+}
+
 void switch_quit(int rc) {
     switch_cpu_clock_restore();
     fprintf(stderr, "[exit] %d\n", rc);

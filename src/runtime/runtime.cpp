@@ -300,6 +300,7 @@ static void dump_ring() {
         fprintf(LOG, "  %08X %s\n", a, e ? e->name : "?");
     }
 }
+void log_guest_ring() { dump_ring(); }   // crash handler (switch_sys.cpp)
 void trace_call(uint32_t a) {
     ring[ring_i++ & 63] = a;
     static bool tracing = getenv("TRACE") != nullptr;
