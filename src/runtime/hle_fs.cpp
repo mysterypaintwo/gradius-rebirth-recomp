@@ -17,6 +17,34 @@ static bool fisdir(const fs::path& p) { std::error_code e; return fs::is_directo
 
 enum { FS_EINVAL = -101, FS_EACCESS = -102, FS_EEXIST = -105, FS_ENOENT = -106 };
 
+// Rename onto an existing file moves the old file to "<name>.nxold" first and deletes it only
+// after the new file is in place (the Switch can't rename onto an existing file, and a plain
+// delete-then-rename loses the save if the process dies in between).
+static const char* const OLD_SUFFIX = ".nxold";
+
+// Finish or undo a Rename that was interrupted: "X.nxold" without "X" -> the new file never
+// arrived, put the old one back; "X.nxold" next to "X" -> the new file is in place, drop the old.
+static void recover_renames(const fs::path& root) {
+    std::error_code ec;
+    std::vector<fs::path> olds;
+    const std::string suf = OLD_SUFFIX;
+    for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::string n = it->path().filename().string();
+        if (n.size() > suf.size() && n.compare(n.size() - suf.size(), suf.size(), suf) == 0) olds.push_back(it->path());
+    }
+    for (auto& o : olds) {
+        std::string os = o.string();
+        fs::path x = os.substr(0, os.size() - suf.size());
+        if (!fexists(x)) {
+            fprintf(g_log, "[nand] restoring %s from an interrupted rename\n", x.filename().string().c_str());
+            if (::rename(os.c_str(), x.string().c_str()) != 0)
+                fprintf(g_log, "[nand] restore failed (errno %d)\n", errno);
+        } else {
+            fs::remove(o, ec);
+        }
+    }
+}
+
 void nand_init(const char* root) {
     // saves live in a "nand" folder next to the game data folder
 #ifdef __SWITCH__
@@ -27,6 +55,7 @@ void nand_init(const char* root) {
     if (r.filename().empty()) r = r.parent_path();
     g_nand = r.parent_path() / "nand";
     std::error_code ec;
+    if (fisdir(g_nand)) recover_renames(g_nand);   // before the 0-byte cleanup and the /tmp wipe
     {
                 char p[64]; snprintf(p, sizeof p, "title/%08x/%08x/data", (unsigned)(g_title.title_id >> 32), (unsigned)g_title.title_id);
         fs::create_directories(g_nand / p, ec);
@@ -215,23 +244,39 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
             if (!fexists(a)) return FS_ENOENT;
             release_streams_under(a);
             release_streams_under(b);
+            fs::path bold = b.string() + OLD_SUFFIX;
+            bool kept_old = false;
             if (fexists(b)) {
                 if (fisdir(b)) fs::remove_all(b, ec);
-                else if (::remove(b.string().c_str()) != 0)
-                    fprintf(g_log, "[nand] rename: removing %s failed (errno %d)\n", b.string().c_str(), errno);
+                else {
+                    if (fexists(bold)) fs::remove(bold, ec);
+                    if (::rename(b.string().c_str(), bold.string().c_str()) == 0) kept_old = true;
+                    else if (::remove(b.string().c_str()) != 0)
+                        fprintf(g_log, "[nand] rename: removing %s failed (errno %d)\n", b.string().c_str(), errno);
+                }
                 ec.clear();
             }
-            if (::rename(a.string().c_str(), b.string().c_str()) == 0) return 0;
+            if (::rename(a.string().c_str(), b.string().c_str()) == 0) {
+                if (kept_old) fs::remove(bold, ec);
+                return 0;
+            }
             fprintf(g_log, "[nand] rename %s -> %s failed (errno %d); copying instead\n", a.string().c_str(), b.string().c_str(), errno);
-            if (fisdir(a)) return FS_EINVAL;
-            {
+            if (!fisdir(a)) {
                 std::ifstream in(a, std::ios::binary);
                 std::ofstream out(b, std::ios::binary | std::ios::trunc);
                 out << in.rdbuf();
-                if (!in || !out) { fprintf(g_log, "[nand] copy failed\n"); return FS_EINVAL; }
+                out.close();
+                if (in && out) {
+                    in.close();
+                    ::remove(a.string().c_str());
+                    if (kept_old) fs::remove(bold, ec);
+                    return 0;
+                }
+                fprintf(g_log, "[nand] copy failed\n");
             }
-            ::remove(a.string().c_str());
-            return 0;
+            // new file couldn't be put in place: give the game its old file back
+            if (kept_old) { fs::remove(b, ec); ::rename(bold.string().c_str(), b.string().c_str()); }
+            return FS_EINVAL;
         }
         case 0x09: { // CreateFile(attr)
             fs::path p = host_path(path_at(in + 6));
