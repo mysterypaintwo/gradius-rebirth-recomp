@@ -1,7 +1,8 @@
 # Nintendo Switch port - technical notes
 
 Same recompiled code (`src/gen`) and runtime as the original PC project; the platform layer and a few runtime
-paths differ. The PC (Windows / Linux) code paths were removed from this fork. User-facing setup is in [README.md](README.md).
+paths differ. The desktop (Windows / Linux / macOS) layers live beside the Switch layer and are selected with
+`GRADIUS_TARGET`. User-facing setup is in [README.md](README.md).
 
 ## Files
 | File | What it does on the Switch |

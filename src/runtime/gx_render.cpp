@@ -3,7 +3,13 @@
 //   - TEV stages become generated GLSL fragment shaders (gx_shader.cpp)
 //   - the EFB is a 640x528 FBO; EFB->texture copies are kept as GL textures keyed by
 //     their destination address; EFB->XFB copies are the finished frames.
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+#include <GL/glext.h>
+#else
 #include "glad.h"
+#endif
 #include <cstddef>
 #include "hle.h"
 #include "gx_state.h"

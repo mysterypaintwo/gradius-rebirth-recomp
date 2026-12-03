@@ -1,4 +1,5 @@
 #include "host_thread.h"
+#ifdef __SWITCH__
 #include <switch.h>
 #include <cstdio>
 
@@ -37,3 +38,38 @@ void host_thread_spawn(std::function<void()> fn, size_t stack_size, int core, bo
         svcExitProcess();
     }
 }
+#else
+#include <pthread.h>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+struct Start { std::function<void()> fn; };
+void* entry(void* p) {
+    Start* s = (Start*)p;
+    s->fn();
+    delete s;
+    return nullptr;
+}
+}  // namespace
+
+void host_thread_spawn(std::function<void()> fn, size_t stack_size, int, bool) {
+    // Recompiled guest calls nest on the host stack; the pthread default (512 KiB
+    // on macOS) is too small. Keep an explicit floor and let the caller ask for more.
+    if (stack_size < (1u << 20)) stack_size = 1u << 20;
+    stack_size = (stack_size + 0xFFF) & ~(size_t)0xFFF;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, stack_size);
+    Start* s = new Start{std::move(fn)};
+    pthread_t t;
+    int rc = pthread_create(&t, &attr, entry, s);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        fprintf(stderr, "[thread] pthread_create failed: %d (stack %zu KiB)\n", rc, stack_size >> 10);
+        fflush(stderr);
+        exit(1);
+    }
+    pthread_detach(t);
+}
+#endif

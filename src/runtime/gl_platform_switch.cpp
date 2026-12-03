@@ -34,7 +34,11 @@ SDL_AudioDeviceID g_audio = 0;
 PadState g_pad;
 GLuint g_present_fbo = 0;
 EGLConfig g_egl_cfg = nullptr;
+#ifdef __SWITCH2__
+std::atomic<int> g_win_w{1920}, g_win_h{1080};
+#else
 std::atomic<int> g_win_w{1280}, g_win_h{720};
+#endif
 std::atomic<bool> g_resize{false};        // dock/undock seen by the UI thread, handled by the presenter
 std::atomic<uint64_t> g_swap_ticks{0}, g_present_ticks{0};   // time in eglSwapBuffers / whole present (perf log)
 std::atomic<uint64_t> g_scale_ticks{0}, g_overlay_ticks{0};  // present parts: clear + scaler draw / overlay_draw
@@ -57,9 +61,18 @@ static void log_sync() { fflush(stderr); fsync(fileno(stderr)); }
 static bool mode_docked() { return appletGetOperationMode() == AppletOperationMode_Console; }
 // NWindow dimensions can't change while buffers are registered, i.e. while an EGL surface exists
 static void set_window_size(bool docked) {
+#ifdef __SWITCH2__
+    // Let libounce follow the operation mode. Both modes stay at 1080p: the
+    // 4K docked default would only make the final scaling pass four times more
+    // expensive on a 2D game whose internal resolution is at most 1920x1584.
+    Result rc = nwindowSetModeDimensions(nwindowGetDefault(), 1920, 1080, 1920, 1080);
+    const u32 w = 1920, h = 1080;
+    if (R_FAILED(rc)) fprintf(stderr, "[nx] nwindowSetModeDimensions %ux%u failed: %x\n", w, h, rc);
+#else
     const u32 w = docked ? 1920 : 1280, h = docked ? 1080 : 720;
     Result rc = nwindowSetDimensions(nwindowGetDefault(), w, h);
     if (R_FAILED(rc)) fprintf(stderr, "[nx] nwindowSetDimensions %ux%u failed: %x\n", w, h, rc);
+#endif
     g_win_w = (int)w; g_win_h = (int)h;
     fprintf(stderr, "[nx] %s: window %ux%u\n", docked ? "docked" : "handheld", w, h);
 }

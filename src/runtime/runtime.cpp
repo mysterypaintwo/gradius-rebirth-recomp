@@ -16,7 +16,19 @@
 #include <csignal>
 #include <algorithm>
 #include <exception>
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#elif defined(__SWITCH__)
 #include "switch_sys.h"
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include "macos_sys.h"
+#include <mach-o/dyld.h>
+#endif
 
 static void dump_mmio_summary();
 static void dump_ring();
@@ -26,9 +38,42 @@ int g_log_level = 2;
 static std::chrono::steady_clock::time_point T0;
 
 // ---------------------------------------------------------------- memory
+#ifdef __SWITCH__
 static void reserve_guest() {
     if (!switch_reserve_guest()) { switch_error("Could not map the emulated Wii memory (see gradius.log)."); switch_quit(1); }
 }
+#else
+static void map_rw(uint32_t addr, uint32_t size) {
+#ifdef _WIN32
+    if (!VirtualAlloc(MEM + addr, size, MEM_COMMIT, PAGE_READWRITE)) { fprintf(stderr, "commit failed %08X\n", addr); exit(1); }
+#else
+    if (mprotect(MEM + addr, size, PROT_READ | PROT_WRITE)) { perror("mprotect"); exit(1); }
+#endif
+}
+static void reserve_guest() {
+#ifdef _WIN32
+    void* p = VirtualAlloc(MEM, 0x100000000ull, MEM_RESERVE, PAGE_NOACCESS);
+    if (p != MEM) {
+        MessageBoxA(nullptr, "Could not reserve the emulated Wii memory (4 GB of address space at a fixed location).", GAME_NAME, MB_ICONERROR);
+        exit(1);
+    }
+#else
+    void* p = mmap(MEM, 0x100000000ull, PROT_NONE,
+#ifdef __APPLE__
+                   // macOS has no MAP_FIXED_NOREPLACE. The address is far outside
+                   // anything dyld/malloc uses, and MAP_FIXED verifies we got it.
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+#else
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
+#endif
+                   -1, 0);
+    if (p != MEM) { fprintf(stderr, "cannot reserve 4 GiB at %p\n", (void*)MEM); exit(1); }
+#endif
+    map_rw(0x80000000u, 0x01800000u);   // MEM1 24 MiB
+    map_rw(0x90000000u, 0x04000000u);   // MEM2 64 MiB
+    map_rw(0xE0000000u, 0x00010000u);   // locked L1 cache
+}
+#endif
 
 static std::vector<uint8_t> readfile(const char* p) {
     FILE* f = fopen(p, "rb");
@@ -51,8 +96,12 @@ static uint32_t load_dol(const char* path) {
                 "Needed: " GAME_VERSION_TEXT "\n  main.dol sha1 " GAME_DOL_SHA1 "\nFound:  main.dol sha1 ") + got +
                 "\n\nUse the matching WAD (delete the game folder so it is unpacked again).";
             fprintf(stderr, "%s\n", msg.c_str());
+#if defined(__SWITCH__)
             switch_error(msg.c_str());
             switch_quit(1);
+#elif defined(_WIN32)
+            MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
+#endif
         }
     }
 #endif
@@ -334,13 +383,71 @@ void trace_call(uint32_t a) {
     }
 }
 
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
+static void prof_dump();
+#endif
 static void on_signal(int sig) {
+#ifdef __SWITCH__
     // _Exit would return to hbloader while the other host threads still run in our (unloaded) code
     fprintf(LOG, "\n*** signal %d\n", sig);
     extern void thread_status(); thread_status();
     dump_ring();
     switch_quit(3);
+#else
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (getenv("PROFILE")) prof_dump();
+#endif
+    fprintf(LOG, "\n*** signal %d\n", sig);
+    extern void thread_status(); thread_status();
+    extern uint64_t g_vi_count; fprintf(LOG, "[status] VI retraces %llu\n", (unsigned long long)g_vi_count);
+    dump_ring();
+    dump_mmio_summary();
+    fflush(LOG);
+    _Exit(3);
+#endif
 }
+#if !defined(_WIN32) && !defined(__SWITCH__)
+#include <execinfo.h>
+#if !defined(__APPLE__)
+#include <sys/time.h>
+#include <ucontext.h>
+// PROFILE=file: sample the program counter 1000x/s (all threads), write raw addresses on exit
+static uint64_t g_prof_buf[1 << 20];
+static std::atomic<uint32_t> g_prof_n{0};
+static void on_prof(int, siginfo_t*, void* uc) {
+    uint32_t i = g_prof_n.fetch_add(1);
+    if (i < (1u << 20)) g_prof_buf[i] = (uint64_t)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
+}
+static void prof_dump() {
+    const char* f = getenv("PROFILE");
+    FILE* o = fopen(f, "w");
+    if (!o) return;
+    uint32_t n = std::min<uint32_t>(g_prof_n.load(), 1u << 20);
+    extern char __executable_start;
+    fprintf(o, "base %llx\n", (unsigned long long)(uintptr_t)&__executable_start);
+    for (uint32_t i = 0; i < n; i++) fprintf(o, "%llx\n", (unsigned long long)g_prof_buf[i]);
+    fclose(o);
+}
+static void prof_start() {
+    if (!getenv("PROFILE")) return;
+    struct sigaction sa = {}; sa.sa_sigaction = on_prof; sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &sa, nullptr);
+    itimerval tv = {{0, 1000}, {0, 1000}};
+    setitimer(ITIMER_PROF, &tv, nullptr);
+    atexit(prof_dump);
+}
+#endif  // !__APPLE__
+static void on_segv(int sig, siginfo_t* si, void*) {
+    uintptr_t fa = (uintptr_t)si->si_addr;
+    if (fa >= (uintptr_t)MEM && fa < (uintptr_t)MEM + 0x100000000ull)
+        fprintf(LOG, "\n*** guest fault at %08X\n", (uint32_t)(fa - (uintptr_t)MEM));
+    else
+        fprintf(LOG, "\n*** host fault at %p\n", si->si_addr);
+    dump_ring();
+    void* bt[32]; int n = backtrace(bt, 32); backtrace_symbols_fd(bt, n, 2);
+    (void)sig; fflush(LOG); _Exit(3);
+}
+#endif
 
 static void dump_mmio_summary();
 static void dump_mmio() { dump_mmio_summary(); }
@@ -357,8 +464,21 @@ static void dump_mmio_summary() {
 }
 
 static std::string exe_path(const char* argv0) {
+#ifdef _WIN32
+    char buf[4096];
+    DWORD n = GetModuleFileNameA(nullptr, buf, sizeof buf);
+    if (n > 0 && n < sizeof buf) return std::string(buf, n);
+#elif defined(__SWITCH__)
     if (argv0 && *argv0) return argv0;          // sdmc:/switch/gradius/gradius.nro from hbmenu
     return "sdmc:/switch/gradius/gradius.nro";
+#elif defined(__APPLE__)
+    return macos_exe_dir(argv0) + GAME_EXE;
+#else
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    if (n > 0) return std::string(buf, n);
+#endif
+    return argv0 ? argv0 : "";
 }
 
 #include "game_setup.h"
@@ -373,8 +493,20 @@ static int app_main(int argc, char** argv) {
     // main.dol, tmd.bin, ticket.bin and content/<index>.app (see tools/prepare_wad.py)
     std::string exe = exe_path(argv[0]);
     std::string exedir = exe.substr(0, exe.find_last_of("/\\") + 1);
-    config_load(exe.c_str());   // first: log_level decides whether gradius.log is written
+    std::string datadir = exedir;
+#if defined(__APPLE__)
+    datadir = macos_data_dir();   // writable data stays outside the .app bundle
+#endif
+
+    // Load settings before opening the log: log_level decides whether it is written.
+#if defined(__APPLE__)
+    config_load((datadir + GAME_INI).c_str());
+#else
+    config_load(exe.c_str());
+#endif
     g_log_level = g_cfg.log_level;
+
+#ifdef __SWITCH__
     {   // stderr (and the log) to gradius.log next to the .nro; with log_level 0 stderr goes nowhere
         std::string lp = exedir + GAME_EXE ".log";
         if (g_log_level > 0 && freopen(lp.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
@@ -382,36 +514,98 @@ static int app_main(int argc, char** argv) {
         config_log();
         if (argc < 2) switch_status("Loading...");
     }
+#elif defined(__APPLE__)
+    {   // Finder launches have no usable stderr; keep a log next to the data
+        std::string lp = datadir + GAME_EXE ".log";
+        if (g_log_level > 0) {
+            FILE* lf = fopen(lp.c_str(), "w");
+            if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
+        }
+        config_log();
+    }
+#elif defined(_WIN32)
+    {   // log to <game>.log next to the exe (falls back to %TEMP%)
+        std::string lp = exedir + GAME_EXE ".log";
+        FILE* lf = g_log_level > 0 ? fopen(lp.c_str(), "w") : nullptr;
+        if (!lf && g_log_level > 0) { const char* tmp = getenv("TEMP"); if (tmp) { lp = std::string(tmp) + "\\" GAME_EXE ".log"; lf = fopen(lp.c_str(), "w"); } }
+        if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
+        config_log();
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);   // QuickEdit selection in the console would block log writes
+        DWORD mode = 0;
+        if (in != INVALID_HANDLE_VALUE && GetConsoleMode(in, &mode))
+            SetConsoleMode(in, (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
+    }
+#else
+    config_log();
+#endif
+
+    std::vector<std::string> search_dirs;
+    auto add_search = [&](const std::string& d) {
+        if (d.empty()) return;
+        for (auto& x : search_dirs) if (x == d) return;
+        search_dirs.push_back(d);
+    };
+    add_search(exedir);
+    add_search(datadir);
+#ifdef __APPLE__
+    add_search(exedir + "../Resources/");   // Gradius ReBirth.app/Contents/Resources
+    add_search(exedir + "../../../");       // next to Gradius ReBirth.app
+#endif
     std::string rootstr;
     if (argc > 1) rootstr = argv[1];
     else {
         const char* cands[] = {"game", "../game", "../../game", "../../../game"};
-        rootstr = exedir + "game";
         bool found = false;
-        for (const std::string& base : {exedir, std::string()}) {
+        for (const std::string& base : search_dirs) {
             for (const char* cnd : cands) {
                 std::string t = base + cnd + "/tmd.bin";
                 if (FILE* f = fopen(t.c_str(), "rb")) { fclose(f); rootstr = base + cnd; found = true; break; }
             }
             if (found) break;
         }
+        if (!found) {   // last resort: the current working directory
+            for (const char* cnd : cands) {
+                std::string t = std::string(cnd) + "/tmd.bin";
+                if (FILE* f = fopen(t.c_str(), "rb")) { fclose(f); rootstr = cnd; found = true; break; }
+            }
+        }
         if (!found) {
-            // first start: make the game folder from the player's own WAD / disc image next to the exe
+            // first start: make the game folder from the player's own WAD / disc image
             std::string err, used;
+#ifdef __SWITCH__
             switch_status("First start: unpacking your WAD.\nThis only happens once and takes about a minute.");
-            int r = game_setup_auto(exedir, exedir + "game", GAME_SETUP_DISC != 0, err, used);
-            if (r > 0) { rootstr = exedir + "game"; fprintf(stderr, "[setup] done\n"); }
+#endif
+            int r = 0;
+            for (const std::string& base : search_dirs) {
+                r = game_setup_auto(base, datadir + "game", GAME_SETUP_DISC != 0, err, used);
+                if (r != 0) break;
+            }
+            if (r > 0) { rootstr = datadir + "game"; fprintf(stderr, "[setup] done\n"); }
             else {
                 std::string msg = r < 0 ? "Could not set up the game from " + used + ":\n" + err
+#ifdef __SWITCH__
                     : std::string("Game files not found.\n\nCopy your own " GAME_SETUP_WHAT " to\n" + exedir +
                                   "\n(the folder with " GAME_EXE ".nro) and start ReBirthNX again.\nIt is unpacked once, on the first start.");
+#elif defined(__APPLE__)
+                    : std::string("Game files not found.\n\nCopy your own " GAME_SETUP_WHAT " to\n" + datadir +
+                                  "\nor next to the Gradius ReBirth app and start it again.\nIt is unpacked once, on the first start.");
+#else
+                    : std::string("Game files not found.\n\nPut your own " GAME_SETUP_WHAT " in the same folder as " GAME_EXE
+                                  ".exe and start it again: the game folder is made from it on the first start.\n\n"
+                                  "(Or start it as: " GAME_EXE ".exe <path to game folder>)");
+#endif
                 fprintf(stderr, "%s\n", msg.c_str());
+#if defined(_WIN32)
+                MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
+#elif defined(__SWITCH__)
                 switch_error(msg.c_str());
+#endif
                 return 1;
             }
         }
     }
     const char* root = rootstr.c_str();
+#ifdef __SWITCH__
     std::set_terminate([] {   // log uncaught C++ exceptions (no debugger on the console)
         if (auto e = std::current_exception()) {
             try { std::rethrow_exception(e); }
@@ -421,35 +615,62 @@ static int app_main(int argc, char** argv) {
         dump_ring();
         switch_quit(3);
     });
+#endif
     T0 = std::chrono::steady_clock::now();
+#ifdef __SWITCH__
     switch_boot_menu();
+#endif
     reserve_guest();
     if (!title_init(root)) {
         fprintf(stderr, "no tmd.bin in %s\n", root);
+#ifdef __SWITCH__
         switch_error((std::string("No tmd.bin in ") + root).c_str());
+#endif
         return 1;
     }
     uint32_t entry = load_dol((std::string(root) + "/main.dol").c_str());
     low_mem();
     extern void nand_init(const char*); nand_init(root);
     signal(SIGABRT, on_signal);
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
+    signal(SIGALRM, on_signal);
+    alarm(getenv("TIMEOUT") ? atoi(getenv("TIMEOUT")) : 15);
+#endif
+#if !defined(_WIN32) && !defined(__SWITCH__)
+    struct sigaction sa = {}; sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr);
+#endif
     atexit(dump_mmio);
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
+    prof_start();
+#endif
     static Ctx ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.msr = 0x00002032;
     fn_index_init();
+#ifdef _WIN32
+    timeBeginPeriod(1);   // 1 ms scheduler granularity for condition-variable waits (alarms)
+#endif
     threads_init_main(&ctx);
     extern void devices_start(); devices_start();
     fprintf(LOG, "entry %08X\n", entry);
     dispatch(&ctx, entry);
     fprintf(LOG, "__start returned\n");
+#ifdef __SWITCH__
     switch_quit(0);
+#endif
     return 0;
 }
 
 int main(int argc, char** argv) {
+#ifdef __SWITCH__
     // exit() (OSPanic, dispatch miss, file errors) would return to hbloader while emulation
     // threads still run in the unloaded .nro -> Instruction Abort; end the process instead
     std::atexit([] { switch_quit(-1); });
     return switch_run_main(app_main, argc, argv);   // 4 MiB stack: recompiled calls nest on the host stack
+#elif defined(__APPLE__)
+    return macos_run_main(app_main, argc, argv);    // Cocoa main thread + 16 MiB guest stack
+#else
+    return app_main(argc, argv);
+#endif
 }

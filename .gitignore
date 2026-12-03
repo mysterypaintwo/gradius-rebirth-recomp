@@ -10,6 +10,7 @@ wad/
 # Build output
 src/build*/
 build/
+/release/
 /shots/
 /run*/
 

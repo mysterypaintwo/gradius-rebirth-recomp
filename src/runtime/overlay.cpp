@@ -1,9 +1,16 @@
-// In-game settings menu and frame-rate overlay.
-// Open/close: + and - together (or the boot menu: hold L/ZL while launching).
+// In-game settings menu and frame-rate overlay (windowed builds).
+// Open/close: F1 or Esc on the keyboard, Start+Back together on a controller.
 // UI state is changed on the emulation thread (input); drawing happens on the
 // presentation thread after the game frame is blitted.
+#if defined(_WIN32) || defined(USE_SDL) || defined(__SWITCH__) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__SWITCH__) || defined(__APPLE__)
 #include "game.h"
 #include "glad.h"
+#else
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+#include <GL/glext.h>
+#endif
 #include "overlay.h"
 #include "config.h"
 #include "font_atlas.h"
@@ -30,6 +37,7 @@ struct Item {
     const char* note;
 };
 static const std::vector<Item>& items() {
+#ifdef __SWITCH__
     // only what the Switch build can actually do (no window/fullscreen; 3x and 4x MSAA are the Tegra X1's budget)
     static std::vector<Item> v = {
         {ID_RES, "Resolution", {"1x  640x528 (Wii)", "2x  1280x1056", "3x  1920x1584"}, "Internal resolution (handheld, and docked if set to Same)."},
@@ -52,20 +60,49 @@ static const std::vector<Item>& items() {
         {ID_CLOSE, "Close menu", {}, nullptr},
         {ID_QUIT, "Quit game", {}, nullptr},
     };
+#else
+    static std::vector<Item> v = {
+        {ID_RES, "Resolution", {"1x  640x528 (Wii)", "2x  1280x1056", "3x  1920x1584", "4x  2560x2112"}, nullptr},
+        {ID_ASPECT, "Aspect ratio", {"4:3", "16:9 stretched", "16:9 wide view 3D", "16:9 wide view all"}, "Wide view: more playfield at the sides. All: experimental"},
+        {ID_VSYNC, "VSync", {"Off", "On"}, nullptr},
+        {ID_FULL, "Fullscreen", {"Off", "On"}, nullptr},
+        {ID_CONTROLS, "Controls", {"Wii Remote sideways", "Wii Remote + Nunchuk", "Classic Controller"}, "Choose the same grip in the game's grip menu."},
+        {ID_SWAP, "Swap A/B and X/Y", {"Off", "On"}, "Gamepad: use the face buttons by position (Nintendo style)."},
+        {ID_PERF, "Frame rate display", {"Off", "On"}, nullptr},
+        {ID_MSAA, "Anti-aliasing", {"Off", "2x MSAA", "4x MSAA", "8x MSAA"}, "Smooths jagged edges of 3D models."},
+        {ID_SMOOTH, "Texture smoothing", {"Off (original)", "On (trilinear)"}, "Mipmaps: removes shimmer on distant textures."},
+        {ID_TEXF, "Sprite filter", {"Game default", "Sharp (pixel art)", "Smooth (bilinear)"}, "Sharp keeps pixel art crisp at higher resolutions."},
+        {ID_SPEED, "Game speed", {"Normal", "2x", "3x", "4x", "5x", "6x", "7x", "8x"}, "Fast-forward. Hold Tab or click the right stick for a burst."},
+        {ID_ANISO, "Anisotropic filter", {"Off", "2x", "4x", "8x", "16x"}, "Sharper floors and walls seen at an angle."},
+        {ID_LOG, "Log file", {"Off", "Minimal", "Full"}, "gradius.log. Bug reports need Full. Applies on the next start."},
+        {ID_CLOSE, "Close menu", {}, nullptr},
+        {ID_QUIT, "Quit game", {}, nullptr},
+    };
+#endif
     return v;
 }
+#ifdef __SWITCH__
 static const char* kHint = "D-pad select/change, A apply, B or + and - together: close";
+#else
+static const char* kHint = "F1 / Esc / Start+Back: close";
+#endif
 static int clampi(int v, int n) { return v < 0 ? 0 : v >= n ? n - 1 : v; }
 static int get_value(int i) {
     const Item& m = items()[i];
     int n = (int)m.opts.size(), r = 0;
     switch (m.id) {
         case ID_RES: r = g_cfg.resolution_scale - 1; break;
+#ifdef __SWITCH__
         case ID_RES_DOCK: r = g_cfg.docked_resolution_scale; break;
+#endif
+#ifdef __SWITCH__
         case ID_ASPECT: r = g_cfg.widescreen ? 2 : g_cfg.pixel_aspect ? 1 : 0; break;
         case ID_SCALE: r = g_cfg.integer_scale ? 1 : 0; break;
         case ID_SCAN: r = (g_cfg.scanline_strength + 7) / 15 - 1; break;
         case ID_GPU: r = g_cfg.gpu_boost; break;
+#else
+        case ID_ASPECT: r = !g_cfg.widescreen ? 0 : 1 + g_cfg.wide_view; break;
+#endif
         case ID_TEXF: r = g_cfg.tex_filter; break;
         case ID_OUTF: r = g_cfg.output_filter; break;
         case ID_VSYNC: r = g_cfg.vsync ? 1 : 0; break;
@@ -78,7 +115,9 @@ static int get_value(int i) {
         case ID_SPEED: r = std::max(1, std::min(8, g_cfg.speed)) - 1; break;
         case ID_DEBUG: r = g_cfg.debug_env ? 1 : 0; break;
         case ID_LOG: r = g_cfg.log_level; break;
+#ifdef __SWITCH__
         case ID_CPU: r = g_cfg.cpu_boost ? 1 : 0; break;
+#endif
         case ID_ANISO: r = g_cfg.anisotropy >= 16 ? 4 : g_cfg.anisotropy >= 8 ? 3 : g_cfg.anisotropy >= 4 ? 2 : g_cfg.anisotropy >= 2 ? 1 : 0; break;
         default: return 0;
     }
@@ -87,12 +126,18 @@ static int get_value(int i) {
 static void set_value(int i, int v) {
     switch (items()[i].id) {
         case ID_RES: g_cfg.resolution_scale = v + 1; break;
+#ifdef __SWITCH__
         case ID_RES_DOCK: g_cfg.docked_resolution_scale = v; break;
+#endif
+#ifdef __SWITCH__
         // 16:9 keeps a wide_view set in the ini (experimental, not offered in the menu)
         case ID_ASPECT: g_cfg.widescreen = v == 2; g_cfg.pixel_aspect = v == 1; break;
         case ID_SCALE: g_cfg.integer_scale = v; break;
         case ID_SCAN: g_cfg.scanline_strength = (v + 1) * 15; break;
         case ID_GPU: g_cfg.gpu_boost = v; break;
+#else
+        case ID_ASPECT: g_cfg.widescreen = v > 0; g_cfg.wide_view = v > 0 ? v - 1 : 0; break;
+#endif
         case ID_TEXF: g_cfg.tex_filter = v; break;
         case ID_OUTF: g_cfg.output_filter = v; break;
         case ID_VSYNC: g_cfg.vsync = v; break;
@@ -106,7 +151,9 @@ static void set_value(int i, int v) {
         case ID_ANISO: g_cfg.anisotropy = v ? 1 << v : 1; break;
         case ID_DEBUG: g_cfg.debug_env = v; break;
         case ID_LOG: g_cfg.log_level = v; break;
+#ifdef __SWITCH__
         case ID_CPU: g_cfg.cpu_boost = v; break;
+#endif
     }
     config_save();
 }
@@ -318,3 +365,4 @@ void overlay_draw(int ww, int wh) {
     }
     glDisable(GL_BLEND);
 }
+#endif
