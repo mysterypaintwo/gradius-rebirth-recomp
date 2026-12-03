@@ -59,6 +59,9 @@ int macos_run_main(int (*app)(int, char**), int argc, char** argv) {
         gl_platform_main_pump();
         SDL_Delay(2);
     }
+    // The presenter thread is still running; do not run static destructors under it.
+    config_save();
+    std::_Exit(rc);
     return rc;
 }
 #endif
