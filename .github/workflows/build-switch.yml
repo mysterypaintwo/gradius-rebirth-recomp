@@ -1,22 +1,18 @@
 name: Build Switch
 
-# Builds the Nintendo Switch homebrew (gradius.nro) in devkitPro's devkitA64 container and zips it
-# in the SD card layout (switch/GradiusNX/gradius.nro).
-#   - every push to main: the zip is attached to the run as an artifact
-#   - a pushed tag v* (e.g. v0.5.0), or "Run workflow" with a tag filled in: the zip is published as a GitHub Release
+# Builds the Nintendo Switch homebrew (gradius.nro) in devkitPro's devkitA64 container.
+# Every push to main uploads the .nro as a run artifact.
+#
+# This workflow deliberately does not publish releases: the v1.0 release zip also
+# contains the Switch 2 .nro and the macOS app, which are built on other toolchains.
+# Assemble it locally with tools/package_release.sh (see README.md, Building).
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag to create (e.g. v0.5.0). Leave empty to only build.'
-        required: false
-        default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   nro:
@@ -29,13 +25,9 @@ jobs:
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then T="$GITHUB_REF_NAME"
-          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then T="${{ github.event.inputs.tag }}"
-          else T=""; fi
-          if [[ -n "$T" ]]; then V="${T#v}"; else V="dev-${GITHUB_SHA::7}"; fi
-          echo "TAG=$T" >> "$GITHUB_ENV"
+          V="dev-${GITHUB_SHA::7}"
           echo "VERSION=$V" >> "$GITHUB_ENV"
-          echo "ZIP=ReBirthNX-$V.zip" >> "$GITHUB_ENV"
+          echo "ZIP=ReBirthNX-switch-$V.zip" >> "$GITHUB_ENV"
 
       - name: Portlibs (SDL2, mesa)
         run: dkp-pacman -Sy --needed --noconfirm switch-sdl2 switch-mesa switch-libdrm_nouveau
@@ -45,7 +37,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B build-nx -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release \
-                -DNRO_NAME="ReBirthNX" -DNRO_AUTHOR="SodaSoba1" -DNRO_VERSION="$VERSION" -DNRO_ICON=$PWD/icon.jpg
+                -DNRO_NAME="ReBirthNX" -DNRO_AUTHOR="SodaSoba1, mysterypaint" -DNRO_VERSION="$VERSION" -DNRO_ICON=$PWD/icon.jpg
           cmake --build build-nx -j3
 
       - name: Package
@@ -62,12 +54,3 @@ jobs:
         with:
           name: ${{ env.ZIP }}
           path: pkg/
-
-      - name: Release
-        if: env.TAG != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          name: ReBirthNX ${{ env.TAG }}
-          files: ${{ env.ZIP }}
-          generate_release_notes: true
