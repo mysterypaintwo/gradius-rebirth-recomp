@@ -3,9 +3,9 @@ name: Build Switch
 # Builds the Nintendo Switch homebrew (gradius.nro) in devkitPro's devkitA64 container.
 # Every push to main uploads the .nro as a run artifact.
 #
-# This workflow deliberately does not publish releases: the v1.0 release zip also
-# contains the Switch 2 .nro and the macOS app, which are built on other toolchains.
-# Assemble it locally with tools/package_release.sh (see README.md, Building).
+# This workflow deliberately does not publish releases: the v1.0 release also has
+# separate Switch 2 .nro and macOS app zips, which are built on other toolchains.
+# Assemble all three with tools/package_release.sh (see README.md, Building).
 on:
   push:
     branches: [main]

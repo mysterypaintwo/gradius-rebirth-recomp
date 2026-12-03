@@ -20,7 +20,7 @@ runtime and adds a **Nintendo Switch port**, plus work aimed at the Switch's har
 | Area | Original (Windows) | This fork (Switch / Mac) |
 | --- | --- | --- |
 | Platform | Windows exe, SDL2 window | Switch `.nro` (libnx, mesa EGL/OpenGL 3.3, SDL2 audio), Switch 2 `.nro` (libounce, OunceVK/Zink) and a native macOS app (SDL2 + Apple's Metal-backed OpenGL 4.1) |
-| Release | Windows zip | one zip with the Switch, Switch 2 and macOS builds (`tools/package_release.sh`) |
+| Release | Windows zip | three zips (Switch, Switch 2, macOS) from `tools/package_release.sh` |
 | First start | Unpacks the WAD (console text) | Boot screen with the ReBirthNX logo, word-wrapped status and a **progress bar** while the WAD is unpacked |
 | Settings | In-game menu (F1) | In-game menu (**+ and - together**) and a **pre-launch menu** (hold L/ZL while starting), both on the Switch screen |
 | Controls | Wii Remote / Nunchuk / Classic layouts | Pro Controller, Joy-Con pair and handheld mapped to the **Classic Controller**, button for button |
@@ -93,10 +93,11 @@ differently. The European release (`WGDP`) has a different `main.dol` and is not
 
 ## Installing and playing
 
-1. Download `ReBirthNX-<version>.zip` from [Releases](https://github.com/sodasoba1/gradius-rebirth-recomp/releases).
-2. Switch 1: copy its `switch/GradiusNX` folder to `sdmc:/switch/GradiusNX`, so you have
+1. Download the zip for your platform from [Releases](../../releases):
+   `ReBirthNX-<version>-switch.zip`, `ReBirthNX-<version>-switch2.zip` or `ReBirthNX-<version>-macos.zip`.
+2. Switch 1: copy the `switch/GradiusNX` folder from its zip to `sdmc:/switch/GradiusNX`, so you have
    `sdmc:/switch/GradiusNX/gradius.nro`.
-   Switch 2: copy `switch/GradiusNX2` to `sdmc:/switch/GradiusNX2` the same way.
+   Switch 2: copy `switch/GradiusNX2` from its zip to `sdmc:/switch/GradiusNX2` the same way.
 3. Put your WAD in the same folder as the `.nro`, with any file name (`<your WAD>.wad`).
 4. Start **ReBirthNX** (or **ReBirthNX2** on Switch 2) from the homebrew menu. Starting the homebrew menu
    through a game (hold R while starting a game) is recommended: that gives the game the full memory and CPU.
@@ -115,7 +116,8 @@ Files in `sdmc:/switch/GradiusNX/` (the Switch 2 folder is the same):
 
 ### macOS
 
-1. Unzip the release and move **Gradius ReBirth.app** anywhere you like (for example `/Applications`).
+1. Unzip `ReBirthNX-<version>-macos.zip` and move **Gradius ReBirth.app** anywhere you like (for example
+   `/Applications`).
 2. On the first start, put your WAD in `~/Library/Application Support/Gradius ReBirth/` (the app creates the
    folder). You can also drop it next to the app. The app itself stays read-only.
 3. The first start unpacks the WAD into `~/Library/Application Support/Gradius ReBirth/game`. The settings
@@ -191,7 +193,7 @@ near their limit there; GPU boost has not been tested in those scenes yet).
 ## Building
 
 GitHub Actions builds the Switch 1 `.nro` on every push (`.github/workflows/build-switch.yml`, download from
-the run's Artifacts). The release zip is assembled locally from all three builds (see
+the run's Artifacts). The three release zips are assembled locally from the platform builds (see
 `tools/package_release.sh`). The Switch 1 build, with Docker (Windows: in WSL):
 
 ```sh
