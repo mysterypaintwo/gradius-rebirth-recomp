@@ -33,4 +33,5 @@ Same pipeline/runtime as Contra and Castlevania ReBirth (same M2 engine, same RV
     python3 tools/prepare_wad.py Gradius_Rebirth_Updated_NTSC-U.wad game
     cd src && python3 recomp.py ../game/main.dol symbols.txt gen 300
     cmake -S . -B build-nx -G Ninja -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake && ninja -C build-nx   (Switch .nro)
-    (The upstream Linux headless / Windows builds were removed in this fork.)
+    cmake -S . -B build-mac -G Ninja && ninja -C build-mac                                                    (native macOS app)
+    cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=mingw.cmake -DSDL2_DIR=<SDL2>/x86_64-w64-mingw32 && ninja -C build-win

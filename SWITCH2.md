@@ -1,6 +1,6 @@
 # Nintendo Switch 2 port - technical notes
 
-The `ounce` branch builds the same recompiled game and runtime as the Switch 1 port, with libounce and
+The Switch 2 target builds the same recompiled game and runtime as the Switch 1 port, with libounce and
 OunceVK in place of devkitA64/libnx and mesa. User-facing setup is in [README.md](README.md).
 
 ## Building

@@ -91,6 +91,7 @@ elseif(GRADIUS_TARGET STREQUAL "macos")
   # ini/log live in ~/Library/Application Support/Gradius ReBirth, so the
   # bundle itself can stay read-only.
   set(MACOS_APP_NAME "Gradius ReBirth")
+  set(MACOS_APP_VERSION "1.0.0" CACHE STRING "Version in the app bundle's Info.plist")
   set(MACOS_APP_DIR "${CMAKE_BINARY_DIR}/${MACOS_APP_NAME}.app")
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist.in"
                  "${CMAKE_BINARY_DIR}/Info.plist" @ONLY)
@@ -121,8 +122,8 @@ elseif(GRADIUS_TARGET STREQUAL "switch")
   target_link_directories(gradius PRIVATE ${DKP}/portlibs/switch/lib ${DKP}/libnx/lib)
   target_link_libraries(gradius PRIVATE SDL2 EGL glapi drm_nouveau nx m)
   set(NRO_NAME "ReBirthNX" CACHE STRING "Title shown in the homebrew menu")
-  set(NRO_AUTHOR "SodaSoba1" CACHE STRING "Author shown in the homebrew menu")
-  set(NRO_VERSION "0.4-nx" CACHE STRING "Version shown in the homebrew menu")
+  set(NRO_AUTHOR "SodaSoba1, mysterypaint" CACHE STRING "Author shown in the homebrew menu")
+  set(NRO_VERSION "1.0.0" CACHE STRING "Version shown in the homebrew menu")
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/NroPackage.cmake")
 
 # ---------------------------------------------------------------------------
@@ -149,7 +150,7 @@ elseif(GRADIUS_TARGET STREQUAL "switch2")
   target_link_libraries(gradius PRIVATE SDL2 EGL nx m)
   set(NRO_NAME "ReBirthNX2" CACHE STRING "Title shown in the homebrew menu")
   set(NRO_AUTHOR "SodaSoba1, mysterypaint" CACHE STRING "Author shown in the homebrew menu")
-  set(NRO_VERSION "0.5-nx2" CACHE STRING "Version shown in the homebrew menu")
+  set(NRO_VERSION "1.0.0" CACHE STRING "Version shown in the homebrew menu")
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/NroPackage.cmake")
 
 # ---------------------------------------------------------------------------
