@@ -17,7 +17,7 @@ The original project ([darkuni/gradius-rebirth-recomp](https://github.com/darkun
 recompiled the game and built it for **Windows** (and headless Linux). This fork keeps that recompilation and
 runtime and adds a **Nintendo Switch port**, plus work aimed at the Switch's hardware:
 
-| Area | Original (Windows) | This fork (Switch) |
+| Area | Original (Windows) | This fork (Switch / Mac) |
 | --- | --- | --- |
 | Platform | Windows exe, SDL2 window | Switch `.nro` (libnx, mesa EGL/OpenGL 3.3, SDL2 audio), Switch 2 `.nro` (libounce, OunceVK/Zink) and a native macOS app (SDL2 + Apple's Metal-backed OpenGL 4.1) |
 | Release | Windows zip | one zip with the Switch, Switch 2 and macOS builds (`tools/package_release.sh`) |
