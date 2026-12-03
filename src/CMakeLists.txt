@@ -43,8 +43,11 @@ list(FILTER RT_ALL EXCLUDE REGEX "/glad\\.cpp$")
 
 add_executable(gradius ${RT_ALL} ${GEN_SRC})
 target_include_directories(gradius PRIVATE runtime gen)
-# generated code reads the guest memory base as a constant (see runtime/ppc.h, GEN_CONST_BASE)
-set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_DEFINITIONS GEN_CONST_BASE)
+# Generated code reads the Switch guest memory base as a constant (see runtime/ppc.h,
+# GEN_CONST_BASE). Desktop builds keep the guest memory at a fixed address instead.
+if(GRADIUS_TARGET STREQUAL "switch" OR GRADIUS_TARGET STREQUAL "switch2")
+  set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_DEFINITIONS GEN_CONST_BASE)
+endif()
 target_compile_options(gradius PRIVATE -O2 -fno-strict-aliasing -w -g0)
 
 # ---------------------------------------------------------------------------

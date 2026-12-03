@@ -67,7 +67,7 @@ static void reserve_guest() {
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
 #endif
                    -1, 0);
-    if (p != MEM) { fprintf(stderr, "cannot reserve 4 GiB at %llx\n", (unsigned long long)GUEST_BASE); exit(1); }
+    if (p != MEM) { fprintf(stderr, "cannot reserve 4 GiB at %p\n", (void*)MEM); exit(1); }
 #endif
     map_rw(0x80000000u, 0x01800000u);   // MEM1 24 MiB
     map_rw(0x90000000u, 0x04000000u);   // MEM2 64 MiB
@@ -96,8 +96,12 @@ static uint32_t load_dol(const char* path) {
                 "Needed: " GAME_VERSION_TEXT "\n  main.dol sha1 " GAME_DOL_SHA1 "\nFound:  main.dol sha1 ") + got +
                 "\n\nUse the matching WAD (delete the game folder so it is unpacked again).";
             fprintf(stderr, "%s\n", msg.c_str());
+#if defined(__SWITCH__)
             switch_error(msg.c_str());
             switch_quit(1);
+#elif defined(_WIN32)
+            MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
+#endif
         }
     }
 #endif
