@@ -33,6 +33,7 @@
 static void dump_mmio_summary();
 static void dump_ring();
 FILE* g_log = stderr;
+int g_log_level = 2;
 #define LOG g_log
 static std::chrono::steady_clock::time_point T0;
 
@@ -95,13 +96,8 @@ static uint32_t load_dol(const char* path) {
                 "Needed: " GAME_VERSION_TEXT "\n  main.dol sha1 " GAME_DOL_SHA1 "\nFound:  main.dol sha1 ") + got +
                 "\n\nUse the matching WAD (delete the game folder so it is unpacked again).";
             fprintf(stderr, "%s\n", msg.c_str());
-#if defined(__SWITCH__)
             switch_error(msg.c_str());
             switch_quit(1);
-#elif defined(_WIN32)
-            MessageBoxA(nullptr, msg.c_str(), GAME_NAME, MB_ICONERROR);
-#endif
-            exit(1);
         }
     }
 #endif
@@ -316,9 +312,30 @@ static const FnEntry* containing(uint32_t a) {
     }
     return lo ? &FN_TABLE[lo - 1] : nullptr;
 }
-GuestFn lookup(uint32_t t) { auto e = find_fn(t); return e ? e->fn : nullptr; }
+// Indirect calls (bctrl: ~3,400 sites) index a dense table, one slot per 4 bytes from the first to
+// the last function (~570k slots, ~4.4 MiB), instead of binary-searching FN_TABLE (~13 probes).
+// Filled once before the game starts; until then (and for odd targets) the binary search is used.
+static GuestFn* g_fn_dense = nullptr;
+static uint32_t g_fn_lo = 0, g_fn_n = 0;
+static void fn_index_init() {
+    if (!FN_COUNT) return;
+    uint32_t lo = FN_TABLE[0].addr, n = ((FN_TABLE[FN_COUNT - 1].addr - lo) >> 2) + 1;
+    GuestFn* t = (GuestFn*)calloc(n, sizeof(GuestFn));
+    if (!t) { fprintf(LOG, "[dispatch] no memory for the call index (%u slots); using binary search\n", n); return; }
+    for (unsigned i = 0; i < FN_COUNT; i++) t[(FN_TABLE[i].addr - lo) >> 2] = FN_TABLE[i].fn;
+    g_fn_dense = t; g_fn_lo = lo; g_fn_n = n;
+}
+static inline GuestFn fast_fn(uint32_t t) {
+    uint32_t i = (t - g_fn_lo) >> 2;
+    return (i < g_fn_n && !(t & 3)) ? g_fn_dense[i] : nullptr;
+}
+GuestFn lookup(uint32_t t) {
+    if (GuestFn f = fast_fn(t)) return f;
+    auto e = find_fn(t); return e ? e->fn : nullptr;
+}
 
 void dispatch(Ctx* c, uint32_t t) {
+    if (GuestFn f = fast_fn(t)) { f(c); return; }
     auto e = find_fn(t);
     if (!e) {
         auto k = containing(t);
@@ -334,7 +351,7 @@ std::atomic<int> g_irq_pending{0};
 static std::unordered_map<uint32_t, uint32_t> stub_counts;
 static const FnEntry* find_fn(uint32_t a);
 void stub_log(uint32_t a) {
-    if (++stub_counts[a] <= 2) { auto e = find_fn(a); fprintf(LOG, "[stub] %08X %s\n", a, e ? e->name : "?"); }
+    if (LOG_FULL && ++stub_counts[a] <= 2) { auto e = find_fn(a); fprintf(LOG, "[stub] %08X %s\n", a, e ? e->name : "?"); }
 }
 static std::unordered_map<uint32_t, uint32_t> trace_counts;
 static unsigned long trace_seq = 0;
@@ -349,6 +366,7 @@ static void dump_ring() {
         fprintf(LOG, "  %08X %s\n", a, e ? e->name : "?");
     }
 }
+void log_guest_ring() { dump_ring(); }   // crash handler (switch_sys.cpp)
 void trace_call(uint32_t a) {
     ring[ring_i++ & 63] = a;
     static bool tracing = getenv("TRACE") != nullptr;
@@ -371,8 +389,8 @@ static void on_signal(int sig) {
     extern void thread_status(); thread_status();
     dump_ring();
     switch_quit(3);
-#endif
-#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__APPLE__)
+#else
+#if !defined(_WIN32) && !defined(__APPLE__)
     if (getenv("PROFILE")) prof_dump();
 #endif
     fprintf(LOG, "\n*** signal %d\n", sig);
@@ -382,6 +400,7 @@ static void on_signal(int sig) {
     dump_mmio_summary();
     fflush(LOG);
     _Exit(3);
+#endif
 }
 #if !defined(_WIN32) && !defined(__SWITCH__)
 #include <execinfo.h>
@@ -474,20 +493,48 @@ static int app_main(int argc, char** argv) {
 #if defined(__APPLE__)
     datadir = macos_data_dir();   // writable data stays outside the .app bundle
 #endif
+
+    // Load settings before opening the log: log_level decides whether it is written.
+#if defined(__APPLE__)
+    config_load((datadir + GAME_INI).c_str());
+#else
+    config_load(exe.c_str());
+#endif
+    g_log_level = g_cfg.log_level;
+
 #ifdef __SWITCH__
-    {   // stderr (and the log) to gradius.log next to the .nro
+    {   // stderr (and the log) to gradius.log next to the .nro; with log_level 0 stderr goes nowhere
         std::string lp = exedir + GAME_EXE ".log";
-        if (freopen(lp.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
+        if (g_log_level > 0 && freopen(lp.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
         g_log = stderr;
+        config_log();
         if (argc < 2) switch_status("Loading...");
     }
 #elif defined(__APPLE__)
     {   // Finder launches have no usable stderr; keep a log next to the data
         std::string lp = datadir + GAME_EXE ".log";
-        FILE* lf = fopen(lp.c_str(), "w");
-        if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
+        if (g_log_level > 0) {
+            FILE* lf = fopen(lp.c_str(), "w");
+            if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
+        }
+        config_log();
     }
+#elif defined(_WIN32)
+    {   // log to <game>.log next to the exe (falls back to %TEMP%)
+        std::string lp = exedir + GAME_EXE ".log";
+        FILE* lf = g_log_level > 0 ? fopen(lp.c_str(), "w") : nullptr;
+        if (!lf && g_log_level > 0) { const char* tmp = getenv("TEMP"); if (tmp) { lp = std::string(tmp) + "\\" GAME_EXE ".log"; lf = fopen(lp.c_str(), "w"); } }
+        if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
+        config_log();
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);   // QuickEdit selection in the console would block log writes
+        DWORD mode = 0;
+        if (in != INVALID_HANDLE_VALUE && GetConsoleMode(in, &mode))
+            SetConsoleMode(in, (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
+    }
+#else
+    config_log();
 #endif
+
     std::vector<std::string> search_dirs;
     auto add_search = [&](const std::string& d) {
         if (d.empty()) return;
@@ -554,18 +601,6 @@ static int app_main(int argc, char** argv) {
         }
     }
     const char* root = rootstr.c_str();
-#ifdef _WIN32
-    {   // log to <game>.log next to the exe (falls back to %TEMP%); the console only gets a few lines
-        std::string lp = exedir + GAME_EXE ".log";
-        FILE* lf = fopen(lp.c_str(), "w");
-        if (!lf) { const char* tmp = getenv("TEMP"); if (tmp) { lp = std::string(tmp) + "\\" GAME_EXE ".log"; lf = fopen(lp.c_str(), "w"); } }
-        if (lf) { setvbuf(lf, nullptr, _IOLBF, 4096); g_log = lf; fprintf(stderr, "log: %s\n", lp.c_str()); }
-        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);   // QuickEdit selection in the console would block log writes
-        DWORD mode = 0;
-        if (in != INVALID_HANDLE_VALUE && GetConsoleMode(in, &mode))
-            SetConsoleMode(in, (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
-    }
-#endif
 #ifdef __SWITCH__
     std::set_terminate([] {   // log uncaught C++ exceptions (no debugger on the console)
         if (auto e = std::current_exception()) {
@@ -578,7 +613,6 @@ static int app_main(int argc, char** argv) {
     });
 #endif
     T0 = std::chrono::steady_clock::now();
-    config_load((datadir + GAME_INI).c_str());
 #ifdef __SWITCH__
     switch_boot_menu();
 #endif
@@ -609,6 +643,7 @@ static int app_main(int argc, char** argv) {
     static Ctx ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.msr = 0x00002032;
+    fn_index_init();
 #ifdef _WIN32
     timeBeginPeriod(1);   // 1 ms scheduler granularity for condition-variable waits (alarms)
 #endif

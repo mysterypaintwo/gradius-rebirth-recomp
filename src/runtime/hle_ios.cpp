@@ -125,7 +125,7 @@ struct EsDev : IosDev {
         auto title_dir = [&](uint64_t tid) {
             char p[64]; snprintf(p, sizeof p, "/title/%08x/%08x/data", (unsigned)(tid >> 32), (unsigned)tid); return std::string(p);
         };
-        static bool es_log = getenv("ES_LOG") != nullptr;
+        static bool es_log = LOG_FULL && getenv("ES_LOG") != nullptr;
         if (es_log) {
             fprintf(g_log, "[es] ioctlv %02X nin=%u nio=%u", cmd, nin, nio);
             for (uint32_t i = 0; i < nin + nio; i++) fprintf(g_log, " [%08X/%X]", vptr(i), vlen(i));

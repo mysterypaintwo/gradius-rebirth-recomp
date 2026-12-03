@@ -18,16 +18,20 @@ struct Ctx {
     uint32_t spr[1024];
 };
 
-// 4 GiB reservation at a fixed host address; guest address == offset. A constant base
-// lets the compiler fold it into addressing instead of reloading a global after every store.
-#ifdef __SWITCH__
-// Horizon can't map at a fixed address: the base is chosen at startup (switch_sys.cpp).
-extern uint8_t* g_mem_base;
-#define MEM g_mem_base
+// Guest address == offset from MEM. Horizon can't map at a fixed address, so the base is
+// chosen at startup (switch_sys.cpp: 0x80000000..0x94010000 of a reservation).
+#ifdef GEN_CONST_BASE
+// Generated code (gen/*.cpp, see CMakeLists.txt) sees the base as const. Every guest store goes
+// through uint8_t* (aliases everything), so with a plain global GCC reloads g_mem_base after each
+// store; const lets it keep the base in a register (measured: -3..4% instructions, -15..19% loads).
+// Not strictly valid C++ (the definition in switch_sys.cpp is not const): it is only correct because
+// the base is written once, before any generated code runs, and because there is no LTO. Never build
+// with -flto while this is on.
+extern uint8_t* const g_mem_base;
 #else
-#define GUEST_BASE 0x10000000000ull
-#define MEM ((uint8_t*)GUEST_BASE)
+extern uint8_t* g_mem_base;
 #endif
+#define MEM g_mem_base
 
 // ---------------- memory ----------------
 uint32_t mmio_read(uint32_t a, int size);
@@ -38,10 +42,8 @@ static inline bool is_mmio(uint32_t a) { return (a & 0xFE000000u) == 0xCC000000u
 static inline uint32_t xl(uint32_t a) {
     // 0xC0000000-0xDFFFFFFF are uncached mirrors of 0x80000000-0x9FFFFFFF
     if ((a & 0xE0000000u) == 0xC0000000u) return a - 0x40000000u;
-#ifdef __SWITCH__
     // only 0x80000000..0x94010000 is reserved on the Switch: locked cache 0xE0000000 -> 0x94000000
     if ((a & 0xFFFF0000u) == 0xE0000000u) return a - 0x4C000000u;
-#endif
     return a;
 }
 // Every special region (uncached mirror 0xC0000000, hardware registers 0xCC000000, locked cache

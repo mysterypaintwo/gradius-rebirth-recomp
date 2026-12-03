@@ -29,7 +29,7 @@ static int g_sel = 0;
 static bool g_quit_armed = false;
 
 enum ItemId { ID_RES, ID_RES_DOCK, ID_ASPECT, ID_VSYNC, ID_FULL, ID_CONTROLS, ID_SWAP, ID_PERF, ID_MSAA,
-              ID_SMOOTH, ID_TEXF, ID_OUTF, ID_SCAN, ID_SCALE, ID_SPEED, ID_ANISO, ID_CPU, ID_GPU, ID_DEBUG, ID_RESET, ID_CLOSE, ID_QUIT };
+              ID_SMOOTH, ID_TEXF, ID_OUTF, ID_SCAN, ID_SCALE, ID_SPEED, ID_ANISO, ID_CPU, ID_GPU, ID_DEBUG, ID_LOG, ID_RESET, ID_CLOSE, ID_QUIT };
 struct Item {
     int id;
     const char* label;
@@ -55,6 +55,7 @@ static const std::vector<Item>& items() {
         {ID_CPU, "CPU boost", {"Off (1020 MHz)", "On (1785 MHz)"}, "Fewer slowdowns in busy scenes. More battery use."},
         {ID_GPU, "GPU boost", {"Off (system)", "460 MHz", "768 MHz"}, "For 2x/3x in busy scenes. 768 = docked clock, more heat."},
         {ID_DEBUG, "Debug log + shots", {"Off", "On"}, "Applies on the next start: uses the [env] section of gradius.ini."},
+        {ID_LOG, "Log file", {"Off", "Minimal", "Full"}, "gradius.log. Bug reports need Full. Applies on the next start."},
         {ID_RESET, "Reset to defaults", {}, nullptr},
         {ID_CLOSE, "Close menu", {}, nullptr},
         {ID_QUIT, "Quit game", {}, nullptr},
@@ -73,6 +74,7 @@ static const std::vector<Item>& items() {
         {ID_TEXF, "Sprite filter", {"Game default", "Sharp (pixel art)", "Smooth (bilinear)"}, "Sharp keeps pixel art crisp at higher resolutions."},
         {ID_SPEED, "Game speed", {"Normal", "2x", "3x", "4x", "5x", "6x", "7x", "8x"}, "Fast-forward. Hold Tab or click the right stick for a burst."},
         {ID_ANISO, "Anisotropic filter", {"Off", "2x", "4x", "8x", "16x"}, "Sharper floors and walls seen at an angle."},
+        {ID_LOG, "Log file", {"Off", "Minimal", "Full"}, "gradius.log. Bug reports need Full. Applies on the next start."},
         {ID_CLOSE, "Close menu", {}, nullptr},
         {ID_QUIT, "Quit game", {}, nullptr},
     };
@@ -112,6 +114,7 @@ static int get_value(int i) {
         case ID_SMOOTH: r = g_cfg.smooth_textures ? 1 : 0; break;
         case ID_SPEED: r = std::max(1, std::min(8, g_cfg.speed)) - 1; break;
         case ID_DEBUG: r = g_cfg.debug_env ? 1 : 0; break;
+        case ID_LOG: r = g_cfg.log_level; break;
 #ifdef __SWITCH__
         case ID_CPU: r = g_cfg.cpu_boost ? 1 : 0; break;
 #endif
@@ -147,6 +150,7 @@ static void set_value(int i, int v) {
         case ID_SPEED: g_cfg.speed = v + 1; break;
         case ID_ANISO: g_cfg.anisotropy = v ? 1 << v : 1; break;
         case ID_DEBUG: g_cfg.debug_env = v; break;
+        case ID_LOG: g_cfg.log_level = v; break;
 #ifdef __SWITCH__
         case ID_CPU: g_cfg.cpu_boost = v; break;
 #endif

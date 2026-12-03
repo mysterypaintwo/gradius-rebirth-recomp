@@ -1,10 +1,9 @@
 // Nintendo Switch platform layer (libnx + mesa EGL): OpenGL 3.3 core on the default
 // window (1280x720 handheld, 1920x1080 docked, like official software: switchbrew notes there is
 // no way to read the TV mode, apps pick the size from the operation mode), controller input through the libnx pad API, audio through SDL2.
-// Same structure as gl_platform_sdl.cpp: a presenter thread owns the window surface and
+// A presenter thread owns the window surface and
 // swaps; the renderer context shares objects with it and is made current (surfaceless)
 // by whichever emulation thread does GX work.
-#ifdef __SWITCH__
 #include "glad.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -42,6 +41,7 @@ std::atomic<int> g_win_w{1280}, g_win_h{720};
 #endif
 std::atomic<bool> g_resize{false};        // dock/undock seen by the UI thread, handled by the presenter
 std::atomic<uint64_t> g_swap_ticks{0}, g_present_ticks{0};   // time in eglSwapBuffers / whole present (perf log)
+std::atomic<uint64_t> g_scale_ticks{0}, g_overlay_ticks{0};  // present parts: clear + scaler draw / overlay_draw
 bool g_single = false;                    // no object sharing between contexts: present on the GX thread
 struct Slot { GLuint tex = 0; int w = 0, h = 0; GLsync fence = nullptr; };
 Slot g_slots[3];
@@ -222,13 +222,19 @@ static void ui_thread() {
         ui_poll();
         g_ui_polls++;
         if (g_ui_polls % 250 == 1) switch_cpu_clock_update();   // about once a second
-        if (g_ui_polls % 500 == 0) {
-            static unsigned long p0 = 0; static uint64_t sw0 = 0, pr0 = 0;
+        extern int g_log_level;
+        if (g_log_level >= 2 && g_ui_polls % 500 == 0) {   // present stats + log fsync every 2 s (log level Full)
+            static unsigned long p0 = 0; static uint64_t sw0 = 0, pr0 = 0, sc0 = 0, ov0 = 0;
             unsigned long p = g_presents.load(); uint64_t sw = g_swap_ticks.load(), pr = g_present_ticks.load();
+            uint64_t sc = g_scale_ticks.load(), ov = g_overlay_ticks.load();
             unsigned long n = p > p0 ? p - p0 : 1;
-            fprintf(stderr, "[nx] %lus: frames from GX %lu, swaps %lu | per frame: present %.2f ms (swap %.2f ms)\n",
-                    g_ui_polls / 250, p, g_swaps.load(), armTicksToNs(pr - pr0) / 1e6 / n, armTicksToNs(sw - sw0) / 1e6 / n);
-            p0 = p; sw0 = sw; pr0 = pr;
+            // CPU time per part; GL is asynchronous, so a wait for a free swapchain buffer shows up in
+            // whichever call blocks (usually the clear/scaler draw or the swap). state = GL state save/restore.
+            double tp = armTicksToNs(pr - pr0) / 1e6 / n, tsw = armTicksToNs(sw - sw0) / 1e6 / n;
+            double tsc = armTicksToNs(sc - sc0) / 1e6 / n, tov = armTicksToNs(ov - ov0) / 1e6 / n;
+            fprintf(stderr, "[nx] %lus: frames from GX %lu, swaps %lu | per frame: present %.2f ms (scaler %.2f, overlay %.2f, swap %.2f, state %.2f)\n",
+                    g_ui_polls / 250, p, g_swaps.load(), tp, tsc, tov, tsw, std::max(0.0, tp - tsc - tov - tsw));
+            p0 = p; sw0 = sw; pr0 = pr; sc0 = sc; ov0 = ov;
             log_sync();
         }
         svcSleepThread(4000000LL);   // 250 Hz
@@ -405,6 +411,7 @@ static void init_scaler() {
 
 // scale the frame into the window, draw the overlay, swap (window surface current on this thread)
 static void draw_and_swap(GLuint tex, int tw, int th) {
+    const uint64_t tq0 = armGetSystemTick();
     EGLint ww = g_win_w, wh = g_win_h;
     eglQuerySurface(g_dpy, g_surf, EGL_WIDTH, &ww);
     eglQuerySurface(g_dpy, g_surf, EGL_HEIGHT, &wh);
@@ -441,7 +448,10 @@ static void draw_and_swap(GLuint tex, int tw, int th) {
     glUniform1f(g_u_strength, std::max(0, std::min(100, g_cfg.scanline_strength)) / 100.f);
     glBindVertexArray(g_scale_vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    const uint64_t tq1 = armGetSystemTick();
+    g_scale_ticks += tq1 - tq0;
     overlay_draw(ww, wh);
+    g_overlay_ticks += armGetSystemTick() - tq1;
     if (g_vsync_dirty.exchange(false) && !g_single) eglSwapInterval(g_dpy, g_cfg.vsync ? 1 : 0);
     const uint64_t ts0 = armGetSystemTick();
     if (g_swaps.load() < 3) {
@@ -550,4 +560,3 @@ void present_thread() {
     }
 }
 }  // namespace
-#endif

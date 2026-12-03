@@ -45,5 +45,8 @@ DSPCheckMailFromDSP
 DSPSendMailToDSP
 DSPAssertTask
 SCGetAspectRatio
+SCGetLanguage            # language/region from gradius.ini + title ID (no SYSCONF/setting.txt)
+SCGetProductArea
+SCGetProductGameRegion
 # IPL ROM (system fonts)
 __OSReadROM

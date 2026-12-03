@@ -1,10 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
 project(chocorecomp CXX)
-
-if(WIN32)
-  enable_language(RC)
-endif()
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -48,6 +43,8 @@ list(FILTER RT_ALL EXCLUDE REGEX "/glad\\.cpp$")
 
 add_executable(gradius ${RT_ALL} ${GEN_SRC})
 target_include_directories(gradius PRIVATE runtime gen)
+# generated code reads the guest memory base as a constant (see runtime/ppc.h, GEN_CONST_BASE)
+set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_DEFINITIONS GEN_CONST_BASE)
 target_compile_options(gradius PRIVATE -O2 -fno-strict-aliasing -w -g0)
 
 # ---------------------------------------------------------------------------
@@ -108,6 +105,7 @@ elseif(GRADIUS_TARGET STREQUAL "macos")
 # Nintendo Switch 1 (devkitA64 + libnx, mesa EGL/OpenGL, SDL2 audio)
 # ---------------------------------------------------------------------------
 elseif(GRADIUS_TARGET STREQUAL "switch")
+
   #   cmake -S . -B build-nx -G Ninja -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
   #   ninja -C build-nx            -> build-nx/gradius.nro
   set(DKP $ENV{DEVKITPRO})

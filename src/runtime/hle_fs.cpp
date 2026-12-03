@@ -17,16 +17,41 @@ static bool fisdir(const fs::path& p) { std::error_code e; return fs::is_directo
 
 enum { FS_EINVAL = -101, FS_EACCESS = -102, FS_EEXIST = -105, FS_ENOENT = -106 };
 
+// Rename onto an existing file moves the old file to "<name>.nxold" first and deletes it only
+// after the new file is in place (the Switch can't rename onto an existing file, and a plain
+// delete-then-rename loses the save if the process dies in between).
+static const char* const OLD_SUFFIX = ".nxold";
+
+// Finish or undo a Rename that was interrupted: "X.nxold" without "X" -> the new file never
+// arrived, put the old one back; "X.nxold" next to "X" -> the new file is in place, drop the old.
+static void recover_renames(const fs::path& root) {
+    std::error_code ec;
+    std::vector<fs::path> olds;
+    const std::string suf = OLD_SUFFIX;
+    for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::string n = it->path().filename().string();
+        if (n.size() > suf.size() && n.compare(n.size() - suf.size(), suf.size(), suf) == 0) olds.push_back(it->path());
+    }
+    for (auto& o : olds) {
+        std::string os = o.string();
+        fs::path x = os.substr(0, os.size() - suf.size());
+        if (!fexists(x)) {
+            fprintf(g_log, "[nand] restoring %s from an interrupted rename\n", x.filename().string().c_str());
+            if (::rename(os.c_str(), x.string().c_str()) != 0)
+                fprintf(g_log, "[nand] restore failed (errno %d)\n", errno);
+        } else {
+            fs::remove(o, ec);
+        }
+    }
+}
+
 void nand_init(const char* root) {
     // saves live in a "nand" folder next to the game data folder
-#ifdef __SWITCH__
     fs::path r = fs::path(root);     // "sdmc:/..." isn't absolute to std::filesystem: absolute() would prepend the cwd
-#else
-    fs::path r = fs::absolute(fs::path(root));
-#endif
     if (r.filename().empty()) r = r.parent_path();
     g_nand = r.parent_path() / "nand";
     std::error_code ec;
+    if (fisdir(g_nand)) recover_renames(g_nand);   // before the 0-byte cleanup and the /tmp wipe
     {
                 char p[64]; snprintf(p, sizeof p, "title/%08x/%08x/data", (unsigned)(g_title.title_id >> 32), (unsigned)g_title.title_id);
         fs::create_directories(g_nand / p, ec);
@@ -66,6 +91,7 @@ struct NandFile {
     uint32_t pos = 0;
     int mode = 0;
     FILE* fp = nullptr;
+    int64_t size = -1;   // cached file size (-1 = not known yet): seek/filestats no longer flush + fseek
 };
 static std::set<NandFile*> g_open_files;
 
@@ -82,10 +108,11 @@ static void release_streams_under(const fs::path& p) {
     std::string ps = p.string();
     for (NandFile* f : g_open_files) {
         std::string fsn = f->path.string();
-        if (fsn == ps || fsn.compare(0, ps.size() + 1, ps + "/") == 0) nf_release(f);
+        if (fsn == ps || fsn.compare(0, ps.size() + 1, ps + "/") == 0) { nf_release(f); f->size = -1; }
     }
 }
 static int64_t nf_size(NandFile* f) {
+    if (f->size >= 0) return f->size;
     FILE* fp = nf_stream(f);
     if (!fp) return -1;
     fflush(fp);
@@ -93,6 +120,7 @@ static int64_t nf_size(NandFile* f) {
     fseek(fp, 0, SEEK_END);
     long n = ftell(fp);
     fseek(fp, cur, SEEK_SET);
+    f->size = n;
     return n;
 }
 // guest range as one host pointer, when it doesn't cross a memory window
@@ -145,6 +173,13 @@ int32_t nand_write(void* h, uint32_t src, uint32_t len) {
         put = fwrite(buf.data(), 1, len, fp);
     }
     f->pos += (uint32_t)put;
+    if (f->size >= 0 && f->pos > f->size) {
+        // grew: other handles on the same file must see the new size too
+        for (NandFile* o : g_open_files) if (o->path == f->path) o->size = f->pos;
+        f->size = f->pos;
+    } else if (f->size < 0) {
+        for (NandFile* o : g_open_files) if (o->path == f->path) o->size = -1;
+    }
     return (int32_t)put;
 }
 int32_t nand_seek(void* h, int32_t off, int32_t whence) {
@@ -174,7 +209,7 @@ static std::string path_at(uint32_t a, int max = 64) {
 
 int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32_t outlen) {
     std::error_code ec;
-    static bool fslog = getenv("FS_LOG") != nullptr;
+    static bool fslog = LOG_FULL && getenv("FS_LOG") != nullptr;   // FS_LOG: [env] section (debug = 1)
     if (fslog) fprintf(g_log, "[fs] ioctl %X in=%08X/%X out=%08X/%X %s\n", cmd, in, inlen, out, outlen, inlen ? (const char*)(MEM + xl(in)) : "");
     switch (cmd) {
         case 0x02:   // GetStats
@@ -215,23 +250,39 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
             if (!fexists(a)) return FS_ENOENT;
             release_streams_under(a);
             release_streams_under(b);
+            fs::path bold = b.string() + OLD_SUFFIX;
+            bool kept_old = false;
             if (fexists(b)) {
                 if (fisdir(b)) fs::remove_all(b, ec);
-                else if (::remove(b.string().c_str()) != 0)
-                    fprintf(g_log, "[nand] rename: removing %s failed (errno %d)\n", b.string().c_str(), errno);
+                else {
+                    if (fexists(bold)) fs::remove(bold, ec);
+                    if (::rename(b.string().c_str(), bold.string().c_str()) == 0) kept_old = true;
+                    else if (::remove(b.string().c_str()) != 0)
+                        fprintf(g_log, "[nand] rename: removing %s failed (errno %d)\n", b.string().c_str(), errno);
+                }
                 ec.clear();
             }
-            if (::rename(a.string().c_str(), b.string().c_str()) == 0) return 0;
+            if (::rename(a.string().c_str(), b.string().c_str()) == 0) {
+                if (kept_old) fs::remove(bold, ec);
+                return 0;
+            }
             fprintf(g_log, "[nand] rename %s -> %s failed (errno %d); copying instead\n", a.string().c_str(), b.string().c_str(), errno);
-            if (fisdir(a)) return FS_EINVAL;
-            {
+            if (!fisdir(a)) {
                 std::ifstream in(a, std::ios::binary);
                 std::ofstream out(b, std::ios::binary | std::ios::trunc);
                 out << in.rdbuf();
-                if (!in || !out) { fprintf(g_log, "[nand] copy failed\n"); return FS_EINVAL; }
+                out.close();
+                if (in && out) {
+                    in.close();
+                    ::remove(a.string().c_str());
+                    if (kept_old) fs::remove(bold, ec);
+                    return 0;
+                }
+                fprintf(g_log, "[nand] copy failed\n");
             }
-            ::remove(a.string().c_str());
-            return 0;
+            // new file couldn't be put in place: give the game its old file back
+            if (kept_old) { fs::remove(b, ec); ::rename(bold.string().c_str(), b.string().c_str()); }
+            return FS_EINVAL;
         }
         case 0x09: { // CreateFile(attr)
             fs::path p = host_path(path_at(in + 6));
@@ -249,7 +300,7 @@ int32_t fs_ioctl(uint32_t cmd, uint32_t in, uint32_t inlen, uint32_t out, uint32
 }
 
 int32_t fs_ioctlv(uint32_t cmd, uint32_t nin, uint32_t nio, uint32_t vec) {
-    static bool fslog = getenv("FS_LOG") != nullptr;
+    static bool fslog = LOG_FULL && getenv("FS_LOG") != nullptr;   // FS_LOG: [env] section (debug = 1)
     if (fslog) { fprintf(g_log, "[fs] ioctlv %X nin=%u nio=%u", cmd, nin, nio);
         for (uint32_t k = 0; k < nin + nio; k++) fprintf(g_log, " [%08X/%X]", phys_to_guest(R32(vec + 8 * k)), R32(vec + 8 * k + 4));
         if (nin) fprintf(g_log, " %s", (const char*)(MEM + xl(phys_to_guest(R32(vec))))); fprintf(g_log, "\n"); }

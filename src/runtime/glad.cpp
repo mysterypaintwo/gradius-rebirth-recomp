@@ -1,4 +1,3 @@
-#if defined(_WIN32) || defined(__SWITCH__) || defined(__APPLE__)
 #include "glad.h"
 #include <cstdio>
 #define GL_DEFINE(t, n) t p_##n = nullptr;
@@ -10,4 +9,3 @@ bool gl_load(void* (*getproc)(const char*)) {
   GL_FUNCS(GL_LOAD)
   return ok;
 }
-#endif

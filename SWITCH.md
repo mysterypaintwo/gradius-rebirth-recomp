@@ -1,14 +1,14 @@
 # Nintendo Switch port - technical notes
 
-Same recompiled code (`src/gen`) and runtime as the PC build; the platform layer and a few runtime paths
-differ. User-facing setup is in [README.md](README.md).
+Same recompiled code (`src/gen`) and runtime as the original PC project; the platform layer and a few runtime
+paths differ. The PC (Windows / Linux) code paths were removed from this fork. User-facing setup is in [README.md](README.md).
 
 ## Files
 | File | What it does on the Switch |
 | --- | --- |
 | `src/runtime/switch_sys.cpp/.h` | Guest memory (MEM1, MEM2, locked cache mapped with `svcMapMemory` into a reserved span), boot screen (software-drawn libnx framebuffer: logo, word-wrapped status, unpack progress bar, pre-launch settings menu), CPU/GPU clocks, process exit |
 | `src/runtime/gl_platform_switch.cpp` | EGL (mesa) OpenGL 3.3 core on the default window (1280x720 handheld, 1920x1080 docked), libnx pad input, SDL2 audio, final scaler (screen filters, aspect, integer scaling) |
-| `src/runtime/host_thread.cpp/.h` | Host threads with explicit stack sizes and core pinning (libnx threads); `std::thread` on PC |
+| `src/runtime/host_thread.cpp/.h` | Host threads with explicit stack sizes and core pinning (libnx threads) |
 | `src/runtime/ppc.h`, `runtime.cpp` | `MEM` is a runtime base (`g_mem_base`); one-compare fast path for guest loads/stores (`addr >= 0xC0000000` goes to an out-of-line slow path for mirrors, locked cache and hardware registers); stack accesses (`R32S` etc.) skip the check |
 | `src/runtime/game_setup.cpp` | First-start WAD unpack, reports progress (`g_setup_progress`) |
 | `src/runtime/overlay.cpp` | Settings menu (in-game overlay and the pre-launch menu share the item list) |
@@ -41,5 +41,8 @@ differ. User-facing setup is in [README.md](README.md).
 - `debug = 1` (screenshots every 120 frames, frame log) costs a lot of speed: keep it at 0 for play.
 
 ## Exit
-Quitting ends the process with `svcExitProcess` (emulation threads block on condition variables and can't be
-joined; returning to hbloader with them alive crashed), so the console returns to the HOME menu.
+Quitting ends the process (emulation threads block on condition variables and can't be joined; returning to
+hbloader with them alive crashed), so the console returns to the HOME menu. `switch_quit` first asks AM to end
+the process (`ISelfController::Exit`, or `ExitProcessAndReturn` when started as an applet) and sleeps until it
+does, like libnx's own exit path; `svcExitProcess` is only the fallback. Ending the process without telling AM
+showed "The software was closed because an error occurred".

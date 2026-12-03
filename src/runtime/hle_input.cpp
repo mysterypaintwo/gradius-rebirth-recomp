@@ -149,10 +149,16 @@ void hle_WPADProbe(Ctx* c) {
     else c->r[3] = (uint32_t)-1;                                                    // WPAD_ERR_NO_CONTROLLER
 }
 
+// Game-tick probe: one KPADRead(chan 0) per game loop iteration. Histogram of retraces
+// between consecutive reads: 1 = 60 Hz logic, 2 = game ran at 30 Hz (slowdown), 0 = >1 tick per VI.
+uint64_t g_tick_count = 0, g_tick_hist[4] = {0, 0, 0, 0};
+
 // s32 KPADRead(s32 chan, KPADStatus* samples, u32 length)
 void hle_KPADRead(Ctx* c) {
     uint32_t chan = c->r[3], buf = c->r[4], len = c->r[5];
     if (chan != 0 || !buf || !len) { c->r[3] = 0; return; }
+    { static uint64_t last_vi = 0; uint64_t d = g_vi_count - last_vi; last_vi = g_vi_count;
+      g_tick_hist[d > 3 ? 3 : d]++; g_tick_count++; }
     static uint32_t prev = 0, cprev = 0;
     float sx, sy;
     bool cl = classic_mode();
